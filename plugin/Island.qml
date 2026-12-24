@@ -738,17 +738,33 @@ Item {
       NumberAnimation { target: pill; property: "shake"; to: 0; duration: 50 }
       PauseAnimation { duration: 180 }
     }
-    width: root.size.width
-    height: root.size.height
+    // Two ways to the same size: a bouncy spring, and a plain glide for search,
+    // whose big list makes a spring overshoot and come back. Search keeps the
+    // glide until its closing has finished.
+    property bool listing: false
+    property real springW: root.size.width
+    property real springH: root.size.height
+    property real glideW: root.size.width
+    property real glideH: root.size.height
+    width: listing ? glideW : springW
+    height: listing ? glideH : springH
+    Connections {
+      target: root
+      function onSearchingChanged() {
+        if (root.searching) { settled.stop(); pill.listing = true }
+        else settled.restart()
+      }
+    }
+    Timer { id: settled; interval: 300; onTriggered: pill.listing = false }
     radius: Math.min(height / 2, 30)
     color: root.fill
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
     border.color: root.searching && root.armed ? "#ff453a" : root.edge
-    // One spring for both ways. Stiffer while a list is open, because that
-    // resizes often and a bouncy spring re-kicked each time jitters.
-    Behavior on width { enabled: root.animate; Spring { damping: root.searching ? 0.6 : 0.32 } }
-    Behavior on height { enabled: root.animate; Spring { damping: root.searching ? 0.6 : 0.32 } }
+    Behavior on springW { enabled: root.animate && !pill.listing; Spring {} }
+    Behavior on springH { enabled: root.animate && !pill.listing; Spring {} }
+    Behavior on glideW { enabled: root.animate; NumberAnimation { duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic } }
+    Behavior on glideH { enabled: root.animate; NumberAnimation { duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic } }
 
     // idle: a camera dot, so it reads as a notch
     Layer {
