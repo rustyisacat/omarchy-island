@@ -2,7 +2,8 @@ import QtQuick
 import QtQuick.Shapes
 import qs.Commons
 
-// A tick that draws itself, then throws a few sparks.
+// A tick that draws itself, then bursts: light, rings, droplets, and a sheen
+// that runs across the pill.
 Item {
   id: root
   property bool running: false
@@ -11,37 +12,47 @@ Item {
   property real burst: 1
   width: 18
   height: 18
-  onRunningChanged: if (running && Style.duration(1) > 0) draw.restart()
+  onRunningChanged: {
+    if (running && Style.duration(1) > 0) draw.restart()
+    else { draw.stop(); t = 1; burst = 1; disc.scale = 1 }
+  }
   SequentialAnimation {
     id: draw
-    PropertyAction { target: root; property: "burst"; value: 1 }
-    NumberAnimation { target: root; property: "t"; from: 0; to: 1; duration: 380; easing.type: Easing.InOutCubic }
-    NumberAnimation { target: root; property: "burst"; from: 0; to: 1; duration: 520; easing.type: Easing.OutCubic }
-  }
-  Shape {
-    anchors.fill: parent
-    preferredRendererType: Shape.CurveRenderer
-    ShapePath {
-      strokeColor: root.tint; strokeWidth: 2.5; fillColor: "transparent"
-      capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
-      startX: 3; startY: 9.5
-      PathLine { x: 3 + 4 * Math.min(1, root.t / 0.35); y: 9.5 + 4 * Math.min(1, root.t / 0.35) }
-      PathLine {
-        x: 7 + 8 * Math.max(0, (root.t - 0.35) / 0.65)
-        y: 13.5 - 9 * Math.max(0, (root.t - 0.35) / 0.65) + (root.t < 0.35 ? 4 * (root.t / 0.35 - 1) : 0)
+    PropertyAction { target: root; property: "burst"; value: 0 }
+    NumberAnimation { target: root; property: "t"; from: 0; to: 1; duration: Style.duration(340); easing.type: Easing.InOutCubic }
+    ParallelAnimation {
+      NumberAnimation { target: root; property: "burst"; from: 0; to: 1; duration: Style.duration(900); easing.type: Easing.OutQuad }
+      SequentialAnimation {
+        NumberAnimation { target: disc; property: "scale"; to: 1.3; duration: Style.duration(130); easing.type: Easing.OutQuad }
+        NumberAnimation { target: disc; property: "scale"; to: 1; duration: Style.duration(320); easing.type: Easing.OutCubic }
       }
     }
   }
-  Repeater {
-    model: 7
-    Rectangle {
-      required property int index
-      readonly property real angle: index * Math.PI * 2 / 7
-      width: 2.5; height: 2.5; radius: 1.25
-      color: index % 2 ? root.tint : "#ffffff"
-      x: 8 + Math.cos(angle) * (6 + root.burst * 11)
-      y: 8 + Math.sin(angle) * (6 + root.burst * 9)
-      opacity: 1 - root.burst
+  FxSweep {
+    x: 1 - root.x; y: 1 - root.y
+    width: root.parent ? root.parent.width - 2 : 0
+    height: root.parent ? root.parent.height - 2 : 0
+    progress: root.burst
+    tint: Color.accent
+  }
+  FxBurst { anchors.fill: parent; progress: root.burst; tint: root.tint; spark: Color.accent }
+  Item {
+    id: disc
+    anchors.fill: parent
+    Rectangle { anchors.fill: parent; radius: width / 2; color: Qt.alpha(root.tint, 0.2 * root.t) }
+    Shape {
+      anchors.fill: parent
+      preferredRendererType: Shape.CurveRenderer
+      ShapePath {
+        strokeColor: root.tint; strokeWidth: 2.5; fillColor: "transparent"
+        capStyle: ShapePath.RoundCap; joinStyle: ShapePath.RoundJoin
+        startX: 4; startY: 9.5
+        PathLine { x: 4 + 3.5 * Math.min(1, root.t / 0.35); y: 9.5 + 3.5 * Math.min(1, root.t / 0.35) }
+        PathLine {
+          x: root.t < 0.35 ? 4 + 3.5 * root.t / 0.35 : 7.5 + 7 * (root.t - 0.35) / 0.65
+          y: root.t < 0.35 ? 9.5 + 3.5 * root.t / 0.35 : 13 - 7.5 * (root.t - 0.35) / 0.65
+        }
+      }
     }
   }
 }
