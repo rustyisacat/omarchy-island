@@ -1,0 +1,55 @@
+# Omarchy Island
+
+A Dynamic Island for the Omarchy bar. It sits in the middle, stretches and
+splits like liquid, and follows your theme's accent colour.
+
+![player](screenshots/player.png)
+![split](screenshots/split.png)
+![search](screenshots/search.png)
+![screenshot card](screenshots/shot.png)
+
+## What it does
+
+- Music with controls, timers, screen recording, volume, brightness, charging, Bluetooth
+- Notifications drop out of it; urgent ones and ones with buttons keep Omarchy's card
+- Screenshots land in it: drag out, copy, edit or delete
+- A drop shelf for files and links
+- App search and a calculator (`omarchy-shell island search`)
+- Orange and green dots while the mic or camera is in use
+- Optional: Claude Code status, and music and timer on the lock screen
+
+## Install
+
+Needs Omarchy with the Quickshell bar, at the top of the screen.
+
+    git clone https://github.com/rustyisacat/omarchy-island
+    cd omarchy-island
+    ./install.sh               # add --with-lock and/or --with-claude
+
+## Read before installing
+
+- Notifications and popups are redirected by cloning Omarchy's built-in plugins
+  and patching the copies. **Clones do not receive Omarchy updates.**
+- `--with-lock` clones the lock screen. Test it with `omarchy-shell lock preview`.
+  If a lock ever misbehaves, switch to a console (Ctrl+Alt+F3), log in and run
+  `omarchy plugin disable` with the id of your lock clone.
+
+## Settings
+
+A wake word or other always-on listener would keep the mic dot lit. Ignore it by
+stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
+
+    { "id": "rustyisacat.island", "ignoreMics": ["my-wakeword"] }
+
+## Your own progress bars
+
+    omarchy-shell island job "Building" 40
+    omarchy-shell island done "Build finished"
+    omarchy-shell island timer 300
+
+## Remove
+
+    omarchy plugin disable rustyisacat.island
+    omarchy plugin list        # then disable the clones the installer made
+
+MIT. Patched files come from [Omarchy](https://github.com/basecamp/omarchy), also MIT.

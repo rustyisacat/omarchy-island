@@ -1,0 +1,26 @@
+--- a/LockView.qml
++++ b/LockView.qml
+@@ -139,6 +139,7 @@
+     }
+ 
+     MultiEffect {
++      id: blurred
+       anchors.fill: wallpaper
+       source: wallpaper
+       autoPaddingEnabled: false
+@@ -292,5 +293,15 @@
+       font.italic: true
+       horizontalAlignment: Text.AlignHCenter
+     }
++
++    // Kept behind a Loader: a fault in the island must never touch the
++    // password field.
++    Loader {
++      anchors.top: parent.top
++      anchors.topMargin: 14
++      anchors.horizontalCenter: parent.horizontalCenter
++      source: "LockIsland.qml"
++      active: root.loadBackground
++    }
+   }
+ }

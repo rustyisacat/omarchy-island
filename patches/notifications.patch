@@ -1,0 +1,91 @@
+--- a/Service.qml
++++ b/Service.qml
+@@ -678,6 +678,11 @@
+ 
+     storePut(row)
+ 
++    if (islandTakes(row, notification)) {
++      sendToIsland(row)
++      return
++    }
++
+     // Only a new card waits while the deck is held; an update changes a card in place.
+     if (service.holding() && service.rowIndexFor(key) < 0) {
+       var pending = liveKeys[key]
+@@ -692,6 +697,58 @@
+     service.showRow(row)
+   }
+ 
++  // ------------------------------------------------------------- island
++  //
++  // Plain notifications drop out of the island. Anything urgent, sticky, with
++  // buttons or a code keeps Omarchy's own card, and so does everything when the
++  // island does not answer.
++  // Omarchy's saved-screenshot notice becomes the island's own card.
++  function screenshotOf(row) {
++    if (row.app !== "omasnap") return null
++    var open = Security.parseExecArgv(row.execArgv || "")
++    var path = open && open.length === 2 ? String(open[1]) : ""
++    if (!/\/screenshot-[^\/]*\.png$/.test(path)) return null
++    var buttons = Security.parseExecActions(row.execActions) || []
++    var edit = buttons.length > 1 ? buttons[1].argv : []
++    return { path: path, edit: edit }
++  }
++
++  function islandTakes(row, notification) {
++    if (screenshotOf(row)) return true
++    if (row.urgency === 2 || row.sticky || row.codes || row.execActions || row.execArgv) return false
++    if (rowIndexFor(row.key) >= 0) return false
++    var actions = notification.actions || []
++    for (var i = 0; i < actions.length; i++)
++      if (String(actions[i].identifier) !== "default") return false
++    return true
++  }
++
++  function sendToIsland(row) {
++    var image = String(row.image || "")
++    if (image.charAt(0) === "/") image = "file://" + image
++    if (image.indexOf("file://") !== 0 && image.indexOf("image://") !== 0) image = ""
++    var shot = screenshotOf(row)
++    islandSender.createObject(service, { row: row, command: ["omarchy-shell", "island", "notify", JSON.stringify({
++      key: row.key, app: row.app, title: row.summary, body: row.body,
++      glyph: row.glyph || "", image: image, ms: row.duration,
++      shot: shot ? shot.path : "", edit: shot ? shot.edit : [] })] })
++  }
++
++  Component {
++    id: islandSender
++    Process {
++      id: sender
++      property var row
++      running: true
++      stdout: StdioCollector {
++        onStreamFinished: {
++          if (this.text.trim() !== "ok") service.showRow(sender.row)
++          sender.destroy()
++        }
++      }
++    }
++  }
++
+   function watchNotification(notification, key) {
+     var reservation = liveKeys[key]
+     notification.closed.connect(function() {
+@@ -1559,6 +1616,17 @@
+ 
+     function ping(): string { return "ok" }
+ 
++    function islandClose(key: string, app: string): string {
++      service.finishClose(key, "expired")
++      return "ok"
++    }
++
++    function islandOpen(key: string, app: string): string {
++      if (!service.invokeSenderAction(key, "default") && app) Util.execArgv(["omarchy-hyprland-focus-app", app])
++      service.finishClose(key, "activated")
++      return "ok"
++    }
++
+     function isDnd(): string { return service.doNotDisturb ? "on" : "off" }
+ 
+     function toggleDnd(): string {

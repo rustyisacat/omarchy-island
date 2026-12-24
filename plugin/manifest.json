@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "rustyisacat.island",
+  "name": "Island",
+  "version": "0.1.0",
+  "author": "rustyisacat",
+  "description": "A Dynamic Island for the middle of the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": { "displayName": "Island", "description": "A Dynamic Island for the middle of the bar", "category": "Tools", "allowMultiple": false, "defaultSection": "center" }
+}

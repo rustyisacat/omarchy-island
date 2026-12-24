@@ -1,0 +1,38 @@
+--- a/Osd.qml
++++ b/Osd.qml
+@@ -1,5 +1,6 @@
+ import QtQuick
+ import Quickshell
++import Quickshell.Io
+ import Quickshell.Wayland
+ import qs.Commons
+ import qs.Commons as Commons
+@@ -57,6 +58,28 @@
+   function show(iconName, rawMessage, rawValue, rawMax, rawProgressText, rawDuration, audioSink) {
+     var port = audioSink ? PulseAudio.ports[audioSink] : PulseAudio.defaultPort
+     var next = OsdModel.stateForShow(iconName, rawMessage, rawValue, rawMax, rawProgressText, rawDuration, Commons.I18n.formatNumber, port)
++    islandSender.createObject(root, { next: next, command: ["omarchy-shell", "island", "osd", JSON.stringify({
++      icon: next.icon, key: next.iconKey, message: next.hasProgress ? "" : next.message, ms: next.duration,
++      value: next.hasProgress ? next.value / Math.max(1, next.maxValue) : -1 })] })
++  }
++
++  // The island shows it; this card is only the fallback.
++  Component {
++    id: islandSender
++    Process {
++      id: sender
++      property var next
++      running: true
++      stdout: StdioCollector {
++        onStreamFinished: {
++          if (this.text.trim() !== "ok") root.present(sender.next)
++          sender.destroy()
++        }
++      }
++    }
++  }
++
++  function present(next) {
+     // Update before opening so a fresh OSD starts at its new value; only
+     // subsequent updates while it remains open animate the progress bar.
+     iconKey = next.iconKey

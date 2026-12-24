@@ -1,0 +1,980 @@
+import QtQuick
+import QtQuick.Shapes
+import Quickshell
+import Quickshell.Io
+import Quickshell.Widgets
+import Quickshell.Services.Mpris
+import Quickshell.Services.Pipewire
+import Quickshell.Services.UPower
+import Quickshell.Bluetooth
+import qs.Commons
+
+Item {
+  id: root
+
+  property int barHeight: 26
+  property var widget: null
+  property alias hitbox: hit
+
+  readonly property color accent: Color.accent
+  readonly property color dim: "#8e8e93"
+  readonly property bool animate: Style.duration(1) > 0
+
+  // ---- media ----
+  readonly property var player: {
+    var list = Mpris.players.values
+    var fallback = null
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].isPlaying) return list[i]
+      if (!fallback && list[i].trackTitle) fallback = list[i]
+    }
+    return fallback
+  }
+  readonly property bool playing: !!player && player.isPlaying
+  property bool mediaLingers: false
+  readonly property bool hasMedia: !!player && !!player.trackTitle && (playing || mediaLingers)
+  onPlayingChanged: {
+    if (playing) { mediaLingers = true; lingerTimer.stop() }
+    else lingerTimer.restart()
+  }
+  Timer { id: lingerTimer; interval: 20000; onTriggered: root.mediaLingers = false }
+  Timer {
+    interval: 1000; repeat: true
+    running: root.playing && root.mode === "expanded"
+    onTriggered: root.player.positionChanged()
+  }
+  readonly property string artUrl: {
+    var url = player ? String(player.trackArtUrl || "") : ""
+    return url.indexOf("https://") === 0 || url.indexOf("file://") === 0 ? url : ""
+  }
+
+  // ---- search ----
+  property bool searching: false
+  property string query: ""
+  property int picked: 0
+  property var pointerAt: null
+  property var uses: ({})
+  onQueryChanged: picked = 0
+  FileView {
+    id: usesFile
+    path: Quickshell.env("HOME") + "/.local/state/island-launches.json"
+    blockLoading: true
+    printErrors: false
+  }
+
+  // Only digits and arithmetic ever reach the evaluator.
+  function calculate(text) {
+    var e = text.replace(/^=/, "").replace(/x/g, "*").replace(/,/g, "").trim()
+    if (!/^[0-9+\-*\/().%^ ]+$/.test(e) || !/[0-9]\s*[)]*\s*[+\-*\/%^]|^=/.test(text + " ")) return ""
+    try {
+      var v = Function('"use strict"; return (' + e.replace(/\^/g, "**") + ")")()
+      return typeof v === "number" && isFinite(v) ? String(Math.round(v * 1e10) / 1e10) : ""
+    } catch (err) { return "" }
+  }
+
+  function score(entry, q) {
+    var name = String(entry.name || "").toLowerCase()
+    if (name.indexOf(q) === 0) return 4
+    if (name.indexOf(" " + q) >= 0) return 3
+    if (name.indexOf(q) >= 0) return 2
+    var extra = (String(entry.genericName || "") + " " + String(entry.keywords || "")).toLowerCase()
+    return extra.indexOf(q) >= 0 ? 1 : 0
+  }
+
+  readonly property var results: {
+    if (!searching) return []
+    var q = query.trim().toLowerCase()
+    var sum = calculate(query.trim())
+    if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }]
+    var apps = DesktopEntries.applications.values
+    var found = []
+    for (var i = 0; i < apps.length; i++) {
+      var a = apps[i]
+      if (a.noDisplay) continue
+      var s = q ? score(a, q) : 1
+      if (s) found.push({ entry: a, name: a.name, detail: a.genericName || "", rank: s * 1000 + Math.min(999, uses[a.id] || 0) })
+    }
+    found.sort(function(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) })
+    return found.slice(0, 6)
+  }
+
+  function openSearch() {
+    try { uses = JSON.parse(usesFile.text()) || {} } catch (e) {}
+    query = ""
+    pointerAt = null
+    searching = true
+  }
+  function run(result) {
+    if (!result) return
+    if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
+    else {
+      var id = result.entry.id
+      var next = Object.assign({}, uses)
+      next[id] = (next[id] || 0) + 1
+      uses = next
+      usesFile.setText(JSON.stringify(next))
+      Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"])
+    }
+    searching = false
+  }
+
+  // ---- short announcements (volume, power, bluetooth, finished jobs) ----
+  property var flash: null
+  property bool settled: false
+  Timer { interval: 1500; running: true; onTriggered: root.settled = true }
+  Timer { id: flashTimer; onTriggered: root.flash = null }
+  function announce(icon, title, value, ms, kind) {
+    if (!settled) return
+    flash = { icon: icon, title: title, value: value === undefined ? -1 : value, kind: kind || "" }
+    if (kind === "alarm") shaker.restart()
+    flashTimer.interval = ms || 1800
+    flashTimer.restart()
+  }
+
+  readonly property var sink: Pipewire.defaultAudioSink
+  PwObjectTracker { objects: root.sink ? [root.sink] : [] }
+  Connections {
+    target: root.sink && root.sink.audio ? root.sink.audio : null
+    function onVolumesChanged() { root.announceVolume() }
+    function onMutedChanged() { root.announceVolume() }
+  }
+  function announceVolume() {
+    var a = sink.audio
+    var v = a.muted ? 0 : Math.min(1, a.volume)
+    announce(a.muted || v === 0 ? "󰖁" : v < 0.5 ? "󰖀" : "󰕾", "", v)
+  }
+
+  readonly property var battery: UPower.displayDevice
+  readonly property int charge: battery ? Math.round(battery.percentage * 100) : 0
+  Connections {
+    target: UPower
+    function onOnBatteryChanged() {
+      root.announce(UPower.onBattery ? "󰁹" : "󰂄", UPower.onBattery ? "On battery" : "Charging", root.charge / 100, 2600, UPower.onBattery ? "" : "charge")
+    }
+  }
+
+  Instantiator {
+    model: Bluetooth.devices
+    delegate: Connections {
+      required property var modelData
+      target: modelData
+      function onConnectedChanged() {
+        root.announce(modelData.connected ? "󰂱" : "󰂲",
+          modelData.name + (modelData.connected ? " connected" : " disconnected"), -1, 2600)
+      }
+    }
+  }
+
+  // ---- screen recording ----
+  property bool recording: false
+  property double recordStart: 0
+  Process {
+    id: recordCheck
+    command: ["pgrep", "-f", "^(gpu-screen-recorder|wf-recorder)"]
+    onExited: function(code) {
+      if (code === 0 && !root.recording) root.recordStart = Date.now()
+      root.recording = code === 0
+    }
+  }
+  Timer { interval: 2000; repeat: true; running: true; onTriggered: recordCheck.running = true }
+
+  // ---- notifications (sent here by the cloned Omarchy service) ----
+  property var notes: []
+  readonly property var note: notes.length ? notes[0] : null
+  function closeNote(open) {
+    if (!note) return
+    Quickshell.execDetached(["omarchy-shell", "-q", "notifications", open ? "islandOpen" : "islandClose",
+      String(note.key), String(note.app || "")])
+    notes = notes.slice(1)
+  }
+  function plain(s, max) {
+    return String(s || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max)
+  }
+  Timer {
+    interval: root.note ? Math.max(2500, Math.min(9000, root.note.ms || 6000)) : 6000
+    running: !!root.note && !root.hovered
+    onTriggered: root.closeNote(false)
+  }
+
+  // ---- screenshot card ----
+  property bool shotShown: false
+  function showShot(path, editArgv) {
+    shot.path = path
+    shot.url = "file://" + encodeURI(path).replace(/#/g, "%23").replace(/\?/g, "%3F")
+    shot.editArgv = editArgv
+    shotShown = true
+    shot.arrive()
+    shotTimer.restart()
+  }
+  Timer { id: shotTimer; interval: 7000; running: false; onTriggered: if (root.hovered || shot.dragging) restart(); else root.shotShown = false }
+
+  Privacy {
+    id: privacy
+    ignore: ["echo-cancel"].concat(root.widget ? root.widget.setting("ignoreMics", []) : [])
+  }
+
+  // ---- Claude Code sessions (sent here by claude-hook) ----
+  property var claudes: ({})
+  readonly property var claudeList: Object.keys(claudes).map(function(k) { return claudes[k] })
+  readonly property var claudeNeeds: claudeList.find(function(c) { return c.state === "needs" }) || null
+  readonly property var claudeTop: claudeNeeds || claudeList[0] || null
+  function setClaude(id, state, name) {
+    var next = Object.assign({}, claudes)
+    var had = next[id]
+    if (state === "working" || state === "needs") next[id] = { state: state, name: name, at: Date.now() }
+    else delete next[id]
+    claudes = next
+    if (state === "done" && had) announce("✻", name + " · Claude is done", -1, 3500, "done")
+    if (state === "needs" && (!had || had.state !== "needs")) announce("✻", name + " · Claude needs you", -1, 3500, "knock")
+  }
+  // An interrupted turn never reports that it stopped, so quiet sessions expire.
+  Timer {
+    interval: 30000; repeat: true; running: root.claudeList.length > 0
+    onTriggered: {
+      var next = {}
+      for (var k in root.claudes)
+        if (Date.now() - root.claudes[k].at < (root.claudes[k].state === "needs" ? 3600000 : 600000)) next[k] = root.claudes[k]
+      root.claudes = next
+    }
+  }
+
+  // ---- drop shelf ----
+  property var shelf: []
+  property bool dropping: false
+  property bool draggingOut: false
+  FileView {
+    id: shelfFile
+    path: Quickshell.env("HOME") + "/.local/state/island-shelf.json"
+    blockLoading: true
+    printErrors: false
+  }
+  Component.onCompleted: {
+    try {
+      var saved = JSON.parse(shelfFile.text())
+      if (Array.isArray(saved)) shelf = saved.filter(root.shelfable).slice(0, 8)
+    } catch (e) {}
+  }
+  function shelfable(url) { return /^(file|https?):\/\//.test(String(url)) }
+  function setShelf(list) { shelf = list; shelfFile.setText(JSON.stringify(list)) }
+  function hold(urls) {
+    var list = shelf.slice()
+    for (var i = 0; i < urls.length; i++) {
+      var u = String(urls[i]).trim()
+      if (shelfable(u) && list.indexOf(u) < 0) list.unshift(u)
+    }
+    setShelf(list.slice(0, 8))
+  }
+  function nameOf(url) {
+    var last = String(url).replace(/\/+$/, "").split("/").pop()
+    try { return decodeURIComponent(last) } catch (e) { return last }
+  }
+
+  // ---- timer and custom jobs ----
+  property double now: Date.now()
+  property double timerEnd: 0
+  property double timerLength: 0
+  readonly property bool hasTimer: timerEnd > 0
+  property var job: null
+  Timer {
+    interval: 250; repeat: true
+    running: root.hasTimer || root.recording
+    onTriggered: {
+      root.now = Date.now()
+      if (root.hasTimer && root.now >= root.timerEnd) {
+        root.timerEnd = 0
+        root.announce("󰂚", "Timer done", -1, 6000, "alarm")
+      }
+    }
+  }
+  function startTimer(seconds) {
+    var s = Math.max(0, Math.min(86400, Number(seconds) || 0))
+    now = Date.now()
+    timerLength = s * 1000
+    timerEnd = s > 0 ? now + s * 1000 : 0
+    timerFile.setText(JSON.stringify({ end: timerEnd }))
+  }
+  FileView { id: timerFile; path: Quickshell.env("HOME") + "/.local/state/island-timer.json"; printErrors: false }
+  function clock(ms) {
+    var s = Math.max(0, Math.round(ms / 1000))
+    var m = Math.floor(s / 60)
+    var h = Math.floor(m / 60)
+    var pad = function(n) { return n < 10 ? "0" + n : String(n) }
+    return h ? h + ":" + pad(m % 60) + ":" + pad(s % 60) : m + ":" + pad(s % 60)
+  }
+
+  ShellIpc {
+    target: "island"
+    function timer(seconds: string): string { root.startTimer(seconds); return "ok" }
+    function job(title: string, progress: string): string {
+      var p = Number(progress)
+      root.job = { title: title.slice(0, 60), progress: progress === "" || isNaN(p) ? -1 : Math.max(0, Math.min(1, p / 100)) }
+      return "ok"
+    }
+    function done(title: string): string {
+      root.job = null
+      root.announce("󰄬", title.slice(0, 60), -1, 4000, "done")
+      return "ok"
+    }
+    function search(): string {
+      if (!root.widget || !root.widget.usable) return "no"
+      if (root.searching) root.searching = false; else root.openSearch()
+      return "ok"
+    }
+    function type(text: string): string { if (root.searching) field.text = text; return root.results.map(function(r) { return r.name }).join(" | ") }
+    function peek(open: string): string { root.forced = open === "true"; return "ok" }
+    function hold(url: string): string { root.hold([url]); return "ok" }
+    function unhold(url: string): string { root.setShelf(root.shelf.filter(function(u) { return u !== url })); return "ok" }
+    function claude(payload: string): string {
+      try {
+        var p = JSON.parse(payload)
+        root.setClaude(String(p.id), String(p.state), root.plain(p.name, 24))
+      } catch (e) { return "bad" }
+      return "ok"
+    }
+    // "ok" means the island took it; anything else and the sender shows its own popup.
+    function notify(payload: string): string {
+      if (!root.widget || !root.widget.usable) return "no"
+      try {
+        var p = JSON.parse(payload)
+        if (p.shot) {
+          Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
+          root.showShot(String(p.shot), Array.isArray(p.edit) ? p.edit.map(String) : [])
+          return "ok"
+        }
+        var n = { key: String(p.key), app: root.plain(p.app, 40), title: root.plain(p.title, 80),
+                  body: root.plain(p.body, 200), image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
+        var rest = root.notes.filter(function(x) { return x.key !== n.key })
+        root.notes = rest.length === root.notes.length ? rest.concat([n]).slice(-8)
+          : root.notes.map(function(x) { return x.key === n.key ? n : x })
+      } catch (e) { return "bad" }
+      return "ok"
+    }
+    function osd(payload: string): string {
+      if (!root.widget || !root.widget.usable) return "no"
+      try {
+        var p = JSON.parse(payload)
+        root.flash = { icon: String(p.icon || ""), title: root.plain(p.message, 60), value: p.value >= 0 ? Number(p.value) : -1, kind: "", key: String(p.key || "") }
+        flashTimer.interval = p.ms > 0 ? p.ms : 1600
+        flashTimer.restart()
+      } catch (e) { return "bad" }
+      return "ok"
+    }
+  }
+
+  // ---- what is showing ----
+  property bool forced: false
+  property bool hovered: false
+  readonly property bool open: forced || hovered || dropping || draggingOut
+
+  // Live activities, most important first. The first takes the pill, the
+  // second splits off into a bubble.
+  readonly property var live: {
+    var list = []
+    if (claudeNeeds) list.push("claude")
+    if (recording) list.push("record")
+    if (hasTimer) list.push("timer")
+    if (job) list.push("job")
+    if (claudeTop && !claudeNeeds) list.push("claude")
+    if (hasMedia) list.push("media")
+    // Music keeps the pill; the others fit a bubble better.
+    if (list.length > 1 && hasMedia && !claudeNeeds) { list.splice(list.indexOf("media"), 1); list.unshift("media") }
+    return list
+  }
+  readonly property string primary: live.length ? live[0] : "idle"
+  readonly property string secondary: live.length > 1 ? live[1] : ""
+  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
+
+  readonly property int small: barHeight - 2
+  readonly property int baseHeight: hasMedia ? 156 : 112
+  readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
+  readonly property int shelfHeight: shelf.length || dropping ? 78 : 0
+  readonly property var size: {
+    switch (mode) {
+    case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + shelfHeight)
+    case "search": return Qt.size(440, 56 + (results.length ? results.length * 40 + 8 : query ? 36 : 0))
+    case "shot": return Qt.size(400, 96)
+    case "notify": return Qt.size(400, 72)
+    case "claude": return Qt.size(220, small)
+    case "flash": return Qt.size(flash.title ? 300 : 240, small)
+    case "media": return Qt.size(230, small)
+    case "record": return Qt.size(130, small)
+    case "timer": return Qt.size(130, small)
+    case "job": return Qt.size(250, small)
+    default: return Qt.size(90, small)
+    }
+  }
+  readonly property bool bubbled: secondary !== "" && !shotShown && !searching && !open && !flash && !note
+  // Room kept in the bar: the compact shape, mirrored for the bubble so the pill
+  // stays in the middle. Opening the island never pushes the bar around.
+  readonly property int reservedWidth: {
+    var w = flash ? (flash.title ? 300 : 240)
+      : primary === "media" ? 230 : primary === "claude" ? 220 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
+    return w + (secondary !== "" ? 2 * (small + 8) : 0) + (privacy.mic || privacy.camera ? 40 : 12)
+  }
+
+  Timer { id: openDelay; interval: 110; onTriggered: root.hovered = true }
+  Timer { id: closeDelay; interval: 320; onTriggered: root.hovered = false }
+
+  component Spring: SpringAnimation { spring: 4.2; damping: 0.32; epsilon: 0.3 }
+  component Layer: Item {
+    property bool active: false
+    anchors.fill: parent
+    opacity: active ? 1 : 0
+    scale: active ? 1 : 0.92
+    visible: opacity > 0.01
+    enabled: active
+    Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
+    Behavior on scale { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+  }
+  component Glyph: PlainText {
+    font.pixelSize: 14
+    horizontalAlignment: Text.AlignHCenter
+  }
+  component Meter: Rectangle {
+    property real value: 0
+    height: 5
+    radius: 2.5
+    color: "#3a3a3c"
+    Rectangle {
+      height: parent.height
+      radius: parent.radius
+      color: root.accent
+      width: parent.width * Math.max(0, Math.min(1, parent.value))
+      Behavior on width { enabled: root.animate; NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+    }
+  }
+  component Art: ClippingRectangle {
+    color: "#2c2c2e"
+    radius: width * 0.28
+    Glyph { anchors.centerIn: parent; text: "󰎇"; color: root.dim; visible: root.artUrl === "" }
+    Image {
+      anchors.fill: parent
+      source: root.artUrl
+      sourceSize: Qt.size(160, 160)
+      fillMode: Image.PreserveAspectCrop
+      asynchronous: true
+    }
+  }
+  component Control: Item {
+    property alias text: glyph.text
+    property alias motion: glyph.motion
+    property int glyphSize: 22
+    signal pressed()
+    width: 44; height: 36
+    scale: area.pressed ? 0.85 : area.containsMouse ? 1.12 : 1
+    Behavior on scale { enabled: root.animate; Spring {} }
+    onTextChanged: if (motion === "flip") glyph.play()
+    MoveIcon { id: glyph; anchors.centerIn: parent; font.pixelSize: parent.glyphSize }
+    MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: { if (glyph.motion !== "flip") glyph.play(); parent.pressed() } }
+  }
+
+  // Input area: the island and its bubble.
+  Item {
+    id: hit
+    x: pill.x
+    y: 0
+    width: pill.width + (bubble.visible ? bubble.width + 8 : 0)
+    height: pill.y + pill.height
+    DropArea {
+      anchors.fill: parent
+      onEntered: function(drag) { if (drag.hasUrls) { drag.accept(Qt.CopyAction); root.dropping = true } }
+      onExited: root.dropping = false
+      onDropped: function(drop) {
+        if (drop.hasUrls) { root.hold(drop.urls); drop.accept(Qt.CopyAction) }
+        root.dropping = false
+        openDelay.stop(); root.hovered = true; closeDelay.restart()
+      }
+    }
+    HoverHandler {
+      onHoveredChanged: {
+        if (hovered) { closeDelay.stop(); openDelay.start() }
+        else { openDelay.stop(); closeDelay.restart() }
+      }
+    }
+    WheelHandler {
+      onWheel: function(event) {
+        if (root.sink && root.sink.audio && event.angleDelta.y !== 0)
+          root.sink.audio.volume = Math.max(0, Math.min(1, root.sink.audio.volume + (event.angleDelta.y > 0 ? 0.05 : -0.05)))
+      }
+    }
+  }
+
+  // The liquid neck that stretches and snaps as the bubble splits off.
+  Shape {
+    id: neck
+    readonly property real r: root.small / 2
+    readonly property real gap: bubble.sep * (root.small + 8) - root.small
+    readonly property real ax: pill.x + pill.width - r
+    readonly property real bx: bubble.x + r
+    readonly property real cy: 1 + r
+    readonly property real edge: r * 0.92
+    readonly property real waist: edge * (1 - Math.max(0, gap) / 7)
+    readonly property real pinch: 2 * waist - edge
+    visible: bubble.visible && gap < 7 && gap > -r
+    preferredRendererType: Shape.CurveRenderer
+    ShapePath {
+      fillColor: "#000000"
+      strokeColor: "transparent"
+      startX: neck.ax; startY: neck.cy - neck.edge
+      PathQuad { x: neck.bx; y: neck.cy - neck.edge; controlX: (neck.ax + neck.bx) / 2; controlY: neck.cy - neck.pinch }
+      PathLine { x: neck.bx; y: neck.cy + neck.edge }
+      PathQuad { x: neck.ax; y: neck.cy + neck.edge; controlX: (neck.ax + neck.bx) / 2; controlY: neck.cy + neck.pinch }
+    }
+  }
+
+  Rectangle {
+    id: pill
+    property real shake: 0
+    x: Math.round((root.width - width) / 2) + shake
+    y: 1
+    SequentialAnimation {
+      id: shaker
+      loops: 3
+      NumberAnimation { target: pill; property: "shake"; to: 9; duration: 50 }
+      NumberAnimation { target: pill; property: "shake"; to: -9; duration: 100 }
+      NumberAnimation { target: pill; property: "shake"; to: 0; duration: 50 }
+      PauseAnimation { duration: 180 }
+    }
+    width: root.size.width
+    height: root.size.height
+    radius: Math.min(height / 2, 30)
+    color: "#000000"
+    clip: true
+    border.width: 1
+    border.color: "#1fffffff"
+    Behavior on width { enabled: root.animate; Spring {} }
+    Behavior on height { enabled: root.animate; Spring {} }
+
+    // idle: a camera dot, so it reads as a notch
+    Layer {
+      active: root.mode === "idle" && root.shelf.length === 0
+      Rectangle { anchors.centerIn: parent; anchors.horizontalCenterOffset: 26; width: 7; height: 7; radius: 3.5; color: "#161a2b" }
+    }
+
+    Layer {
+      active: root.mode === "media"
+      Art { x: 6; anchors.verticalCenter: parent.verticalCenter; width: root.small - 6; height: width }
+      PlainText {
+        anchors.centerIn: parent
+        width: parent.width - 80
+        horizontalAlignment: Text.AlignHCenter
+        font.pixelSize: Style.font.bodySmall
+        text: root.player ? root.player.trackTitle : ""
+      }
+      Bars { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; playing: root.playing; tint: root.accent }
+    }
+
+    Layer {
+      id: flashLayer
+      active: root.mode === "flash"
+      readonly property string kind: root.flash ? root.flash.kind : ""
+      Liquid {
+        anchors.fill: parent; anchors.margins: 2; radius: height / 2
+        visible: flashLayer.kind === "charge"
+        running: root.mode === "flash" && flashLayer.kind === "charge"
+        tint: "#30d158"
+        level: root.flash ? Math.max(0, root.flash.value) : 0
+      }
+      Check { x: 10; anchors.verticalCenter: parent.verticalCenter; visible: flashLayer.kind === "done"; running: root.mode === "flash" && flashLayer.kind === "done" }
+      Bell {
+        x: 10; anchors.verticalCenter: parent.verticalCenter; width: 18; font.pixelSize: 15; color: "#ff9f0a"
+        visible: flashLayer.kind === "alarm"; running: root.mode === "flash" && flashLayer.kind === "alarm"; trigger: root.flash
+      }
+      ClaudeStar {
+        x: 8; anchors.verticalCenter: parent.verticalCenter; tint: "#ff9f0a"
+        visible: flashLayer.kind === "knock"; knocking: root.mode === "flash" && flashLayer.kind === "knock"
+      }
+      MoveIcon {
+        x: 10; anchors.verticalCenter: parent.verticalCenter; width: 18; font.pixelSize: 14
+        visible: flashLayer.kind === "" || flashLayer.kind === "charge"
+        text: root.flash ? root.flash.icon : ""
+        color: flashLayer.kind === "charge" ? "#ffffff" : root.accent
+        motion: {
+          var f = root.flash
+          if (!f) return "pop"
+          if (flashLayer.kind === "charge" || f.icon === "󰁹") return "drop"
+          if (f.icon === "󰖁" || f.icon === "󰂲") return "shake"
+          if (String(f.key || "").indexOf("brightness") >= 0) return "flare"
+          if (String(f.key || "").indexOf("volume") >= 0 || f.icon === "󰖀" || f.icon === "󰕾") return "recoil"
+          return "pop"
+        }
+        trigger: root.flash
+      }
+      PlainText {
+        x: 36; anchors.verticalCenter: parent.verticalCenter
+        width: parent.width - (root.flash && root.flash.value >= 0 ? 130 : 48)
+        visible: text !== ""
+        text: root.flash ? root.flash.title : ""
+      }
+      Meter {
+        visible: !!root.flash && root.flash.value >= 0
+        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        width: root.flash && root.flash.title ? 70 : parent.width - 56
+        value: root.flash ? root.flash.value : 0
+      }
+    }
+
+    Layer {
+      active: root.mode === "timer"
+      TimerRing { x: 11; anchors.verticalCenter: parent.verticalCenter; remaining: root.timerLength > 0 ? (root.timerEnd - root.now) / root.timerLength : 0 }
+      PlainText { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: "#ff9f0a"; text: root.clock(root.timerEnd - root.now) }
+    }
+
+    Layer {
+      active: root.mode === "record"
+      Ripple { x: 14; anchors.verticalCenter: parent.verticalCenter; size: 9; tint: "#ff453a"; running: root.mode === "record" }
+      Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 4.5; color: "#ff453a" }
+      PlainText { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: "#ff453a"; text: root.clock(root.now - root.recordStart) }
+    }
+
+    Layer {
+      active: root.mode === "job"
+      Liquid {
+        anchors.fill: parent; anchors.margins: 2; radius: height / 2
+        running: root.mode === "job"; tint: root.accent
+        level: root.job && root.job.progress >= 0 ? root.job.progress : 1
+        opacity: root.job && root.job.progress >= 0 ? 1 : 0.4
+      }
+      // three dots passing a bounce along
+      Row {
+        x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 3
+        Repeater {
+          model: 3
+          Rectangle {
+            id: dot
+            required property int index
+            width: 4; height: 4; radius: 2; color: "#ffffff"
+            transform: Translate { id: hop }
+            SequentialAnimation {
+              running: root.mode === "job" && root.animate
+              PauseAnimation { duration: dot.index * 120 }
+              SequentialAnimation {
+                loops: Animation.Infinite
+                NumberAnimation { target: hop; property: "y"; to: -5; duration: 200; easing.type: Easing.OutQuad }
+                NumberAnimation { target: hop; property: "y"; to: 0; duration: 200; easing.type: Easing.InQuad }
+                PauseAnimation { duration: 400 }
+              }
+            }
+          }
+        }
+      }
+      PlainText { x: 40; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 90; text: root.job ? root.job.title : "" }
+      PlainText {
+        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        visible: !!root.job && root.job.progress >= 0
+        text: root.job ? Math.round(root.job.progress * 100) + "%" : ""
+      }
+    }
+
+    Layer {
+      active: root.mode === "idle" && root.shelf.length > 0
+      MoveIcon { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "󰉋"; color: root.accent; font.pixelSize: 14; motion: "hop"; trigger: root.shelf.length + root.mode }
+      PlainText { x: 34; anchors.verticalCenter: parent.verticalCenter; text: String(root.shelf.length) }
+    }
+
+    Layer {
+      active: root.mode === "claude"
+      ClaudeStar {
+        x: 9; anchors.verticalCenter: parent.verticalCenter
+        busy: root.mode === "claude" && !root.claudeNeeds
+        knocking: root.mode === "claude" && !!root.claudeNeeds
+        tint: root.claudeNeeds ? "#ff9f0a" : "#d97757"
+      }
+      PlainText { x: 34; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 120; text: root.claudeTop ? root.claudeTop.name : "" }
+      PlainText {
+        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        color: root.claudeNeeds ? "#ff9f0a" : root.dim
+        text: root.claudeNeeds ? "needs you" : "working"
+        SequentialAnimation on opacity {
+          running: root.mode === "claude" && !root.claudeNeeds; loops: Animation.Infinite
+          onRunningChanged: if (!running) parent.opacity = 1
+          NumberAnimation { to: 0.35; duration: 900; easing.type: Easing.InOutSine }
+          NumberAnimation { to: 1; duration: 900; easing.type: Easing.InOutSine }
+        }
+      }
+    }
+
+    Layer {
+      active: root.mode === "search"
+      onActiveChanged: if (active) { field.text = ""; field.forceActiveFocus() }
+      Glyph {
+        id: lens
+        x: 18; y: 18; text: "󰍉"; font.pixelSize: 18; color: root.accent
+        transform: Translate { id: peer }
+        // leans towards what you type
+        Connections { target: field; function onTextChanged() { if (root.animate) look.restart() } }
+        SequentialAnimation {
+          id: look
+          ParallelAnimation {
+            NumberAnimation { target: peer; property: "x"; to: 3; duration: 70 }
+            NumberAnimation { target: lens; property: "scale"; to: 1.2; duration: 70 }
+          }
+          ParallelAnimation {
+            NumberAnimation { target: peer; property: "x"; to: 0; duration: 220; easing.type: Easing.OutBack }
+            NumberAnimation { target: lens; property: "scale"; to: 1; duration: 220; easing.type: Easing.OutBack }
+          }
+        }
+      }
+      TextInput {
+        id: field
+        x: 48; y: 16; width: parent.width - 68; height: 24
+        focus: root.searching
+        clip: true
+        color: "#ffffff"
+        selectionColor: root.accent
+        font.family: Style.font.family
+        font.pixelSize: 16
+        verticalAlignment: TextInput.AlignVCenter
+        onTextChanged: root.query = text
+        onAccepted: root.run(root.results[root.picked])
+        Keys.onEscapePressed: root.searching = false
+        Keys.onUpPressed: root.picked = Math.max(0, root.picked - 1)
+        Keys.onDownPressed: root.picked = Math.min(root.results.length - 1, root.picked + 1)
+        Keys.onTabPressed: root.picked = (root.picked + 1) % Math.max(1, root.results.length)
+        PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: "Search apps or do math" }
+      }
+      // The highlight slides between rows.
+      Rectangle {
+        visible: root.results.length > 0
+        x: 10; width: parent.width - 20; height: 38; radius: 14
+        y: 56 + root.picked * 40
+        color: "#2c2c2e"
+        Behavior on y { enabled: root.animate; NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+      }
+      Repeater {
+        model: root.results
+        Item {
+          required property var modelData
+          required property int index
+          x: 10; y: 56 + index * 40; width: parent.width - 20; height: 38
+          Glyph { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !parent.modelData.entry; text: "󰃬"; font.pixelSize: 18; color: root.accent }
+          Image {
+            x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24
+            sourceSize: Qt.size(48, 48); asynchronous: true
+            source: parent.modelData.entry ? Quickshell.iconPath(parent.modelData.entry.icon, "application-x-executable") : ""
+          }
+          PlainText { x: 50; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.55; text: parent.modelData.name }
+          PlainText {
+            anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+            width: parent.width * 0.3; horizontalAlignment: Text.AlignRight
+            color: root.dim; font.pixelSize: Style.font.bodySmall; text: parent.modelData.detail
+          }
+          MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            // A row appearing under a resting pointer must not take the highlight.
+            onPositionChanged: function(m) {
+              var p = mapToItem(root, m.x, m.y)
+              if (root.pointerAt && (Math.abs(p.x - root.pointerAt.x) > 2 || Math.abs(p.y - root.pointerAt.y) > 2)) root.picked = parent.index
+              root.pointerAt = p
+            }
+            onClicked: root.run(parent.modelData)
+          }
+        }
+      }
+      PlainText { x: 24; y: 54; visible: root.query !== "" && root.results.length === 0; color: root.dim; text: "Nothing found" }
+    }
+
+    Layer {
+      active: root.mode === "shot"
+      ShotCard { id: shot; anchors.fill: parent; onFinished: root.shotShown = false }
+    }
+
+    Layer {
+      active: root.mode === "notify"
+      MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: function(m) { root.closeNote(m.button === Qt.LeftButton) }
+      }
+      ClippingRectangle {
+        x: 16; y: 16; width: 40; height: 40; radius: 11; color: "#2c2c2e"
+        Bell {
+          anchors.centerIn: parent; font.pixelSize: 20; color: root.accent
+          text: root.note && root.note.glyph ? root.note.glyph : "󰂚"
+          running: root.mode === "notify"; trigger: root.note
+        }
+        Image {
+          anchors.fill: parent; asynchronous: true; sourceSize: Qt.size(80, 80); fillMode: Image.PreserveAspectCrop
+          source: root.note ? root.note.image : ""
+        }
+      }
+      PlainText { x: 68; y: 14; width: parent.width - 86; font.bold: true; text: root.note ? root.note.title : "" }
+      PlainText {
+        x: 68; y: 34; width: parent.width - 86; height: 32
+        verticalAlignment: Text.AlignTop; wrapMode: Text.Wrap; maximumLineCount: 2
+        color: root.dim; font.pixelSize: Style.font.bodySmall
+        text: root.note ? root.note.body || root.note.app : ""
+      }
+    }
+
+    // Claude sessions and the shelf sit under the player or the clock.
+    Layer {
+      active: root.mode === "expanded"
+      Column {
+        x: 22; y: root.baseHeight; width: parent.width - 44
+        Repeater {
+          model: root.claudeList.slice(0, 3)
+          Item {
+            required property var modelData
+            width: parent.width; height: 24
+            ClaudeStar {
+              x: -4; anchors.verticalCenter: parent.verticalCenter; size: 13
+              busy: root.mode === "expanded" && parent.modelData.state !== "needs"
+              knocking: root.mode === "expanded" && parent.modelData.state === "needs"
+              tint: parent.modelData.state === "needs" ? "#ff9f0a" : "#d97757"
+            }
+            PlainText { x: 22; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 110; text: parent.modelData.name }
+            PlainText {
+              anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+              color: parent.modelData.state === "needs" ? "#ff9f0a" : root.dim
+              text: parent.modelData.state === "needs" ? "needs you" : "working"
+            }
+          }
+        }
+      }
+      Rectangle {
+        visible: root.shelfHeight > 0
+        x: 12; y: root.baseHeight + root.claudeHeight; width: parent.width - 24; height: 68
+        radius: 16
+        color: root.dropping ? "#2c2c2e" : "#141416"
+        border.width: 1
+        border.color: root.dropping ? root.accent : "#2c2c2e"
+        PlainText { anchors.centerIn: parent; visible: root.shelf.length === 0; color: root.dim; text: "Drop to hold" }
+        Row {
+          x: 8; y: 6; spacing: 3
+          Repeater {
+            model: root.shelf.slice(0, 6)
+            Item {
+              id: chip
+              required property string modelData
+              width: 54; height: 58
+              NumberAnimation on y { running: root.animate; from: -14; to: 0; duration: 420; easing.type: Easing.OutBounce }
+              Drag.active: grab.drag.active
+              Drag.dragType: Drag.Automatic
+              Drag.supportedActions: Qt.CopyAction
+              Drag.mimeData: ({ "text/uri-list": chip.modelData + "\r\n" })
+              Drag.onDragStarted: root.draggingOut = true
+              Drag.onDragFinished: root.draggingOut = false
+              Item { id: ghost }
+              MouseArea {
+                id: grab
+                anchors.fill: parent
+                hoverEnabled: true
+                drag.target: ghost
+                onClicked: Quickshell.execDetached(["xdg-open", chip.modelData])
+              }
+              ClippingRectangle {
+                x: 9; y: 2; width: 36; height: 36; radius: 9; color: "#2c2c2e"
+                Glyph { anchors.centerIn: parent; font.pixelSize: 18; text: chip.modelData.indexOf("http") === 0 ? "󰌹" : "󰈔" }
+                Image {
+                  anchors.fill: parent; asynchronous: true; sourceSize: Qt.size(72, 72); fillMode: Image.PreserveAspectCrop
+                  source: /^file:.*\.(png|jpe?g|webp|gif)$/i.test(chip.modelData) ? chip.modelData : ""
+                }
+              }
+              PlainText { y: 40; width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; color: root.dim; text: root.nameOf(chip.modelData) }
+              Rectangle {
+                visible: grab.containsMouse || remove.containsMouse
+                x: 38; y: -2; width: 16; height: 16; radius: 8; color: "#636366"
+                Glyph { anchors.centerIn: parent; font.pixelSize: 9; text: "󰅖" }
+                MouseArea { id: remove; anchors.fill: parent; hoverEnabled: true; onClicked: root.setShelf(root.shelf.filter(function(u) { return u !== chip.modelData })) }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Layer {
+      active: root.mode === "expanded" && root.hasMedia
+      Art { x: 18; y: 18; width: 64; height: 64 }
+      PlainText { x: 96; y: 28; width: parent.width - 150; font.bold: true; font.pixelSize: Style.font.subtitle; text: root.player ? root.player.trackTitle : "" }
+      PlainText { x: 96; y: 52; width: parent.width - 150; color: root.dim; text: root.player ? root.player.trackArtist : "" }
+      Bars { x: parent.width - 42; y: 34; height: 22; playing: root.playing; tint: root.accent }
+      Meter {
+        x: 18; y: 98; width: parent.width - 36
+        value: root.player && root.player.length > 0 ? root.player.position / root.player.length : 0
+      }
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 112
+        spacing: 16
+        Control { motion: "left"; text: "󰒮"; onPressed: if (root.player && root.player.canGoPrevious) root.player.previous() }
+        Control { motion: "flip"; text: root.playing ? "󰏤" : "󰐊"; glyphSize: 30; onPressed: if (root.player && root.player.canTogglePlaying) root.player.togglePlaying() }
+        Control { motion: "right"; text: "󰒭"; onPressed: if (root.player && root.player.canGoNext) root.player.next() }
+      }
+    }
+
+    Layer {
+      active: root.mode === "expanded" && !root.hasMedia
+      PlainText {
+        x: 22; y: 18
+        font.pixelSize: 24; font.bold: true
+        text: Qt.formatTime(time.date, "h:mm AP")
+      }
+      PlainText { x: 22; y: 50; color: root.dim; text: Qt.formatDate(time.date, "dddd, MMMM d") }
+      PlainText { anchors.right: parent.right; anchors.rightMargin: 22; y: 22; color: root.dim; text: "󰁹 " + root.charge + "%" }
+      Row {
+        x: 16; y: 74
+        spacing: 8
+        Repeater {
+          model: root.hasTimer ? [0] : [1, 5, 15, 25]
+          Rectangle {
+            required property int modelData
+            width: root.hasTimer ? 308 : 71; height: 26; radius: 13
+            color: chip.containsMouse ? "#3a3a3c" : "#1c1c1e"
+            scale: chip.pressed ? 0.93 : 1
+            PlainText {
+              anchors.centerIn: parent
+              color: "#ff9f0a"
+              text: parent.modelData ? parent.modelData + " min" : "Cancel timer · " + root.clock(root.timerEnd - root.now)
+            }
+            MouseArea { id: chip; anchors.fill: parent; hoverEnabled: true; onClicked: root.startTimer(parent.modelData * 60) }
+          }
+        }
+      }
+    }
+  }
+
+  // Second activity, split off like iOS does.
+  Rectangle {
+    id: bubble
+    width: root.small; height: root.small; radius: width / 2
+    y: 1
+    property real sep: root.bubbled ? 1 : 0
+    Behavior on sep { enabled: root.animate; NumberAnimation { duration: 520; easing.type: Easing.OutBack; easing.overshoot: 1.1 } }
+    x: pill.x + pill.width - width + sep * (width + 8)
+    color: "#000000"
+    border.width: 1
+    border.color: "#1fffffff"
+    visible: sep > 0.02
+    ClaudeStar { anchors.centerIn: parent; size: 14; visible: root.secondary === "claude"; busy: visible && bubble.visible; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)) }
+    TimerRing { anchors.centerIn: parent; visible: root.secondary === "timer"; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)); remaining: root.timerLength > 0 ? (root.timerEnd - root.now) / root.timerLength : 0 }
+    Glyph {
+      anchors.centerIn: parent
+      opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1))
+      visible: root.secondary !== "claude" && root.secondary !== "timer"
+      text: root.secondary === "record" ? "󰑊" : root.secondary === "timer" ? "󰔛" : root.secondary === "job" ? "󰒓" : "󰎇"
+      color: root.secondary === "claude" ? "#d97757" : root.secondary === "record" ? "#ff453a" : root.secondary === "timer" ? "#ff9f0a" : root.accent
+    }
+  }
+
+  // Privacy dots: orange for the microphone, green for the camera.
+  Row {
+    x: pill.x + pill.width + (root.bubbled ? bubble.width + 8 : 0) + 3
+    y: 1 + (root.small - height) / 2
+    spacing: 3
+    Repeater {
+      model: [{ on: privacy.mic, tint: "#ff9f0a" }, { on: privacy.camera, tint: "#30d158" }]
+      Rectangle {
+        required property var modelData
+        visible: modelData.on
+        width: 7; height: 7; radius: 3.5; color: modelData.tint
+        Ripple { anchors.centerIn: parent; size: 7; tint: parent.color; running: false }
+        NumberAnimation on scale { running: modelData.on && root.animate; from: 0; to: 1; duration: 380; easing.type: Easing.OutBack }
+      }
+    }
+  }
+
+  SystemClock { id: time; precision: SystemClock.Minutes }
+}

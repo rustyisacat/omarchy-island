@@ -1,0 +1,54 @@
+import QtQuick
+import Quickshell
+import Quickshell.Wayland
+import qs.Commons
+import qs.Ui
+
+// The widget only holds a gap in the bar. The island itself is drawn by a
+// window above the bar, so it can grow past the bar's edge.
+BarWidget {
+  id: root
+  moduleName: "rustyisacat.island"
+
+  readonly property var hostWindow: root.QsWindow.window
+  readonly property bool usable: !vertical && !!bar && bar.position === "top"
+    && !bar.barHidden && !bar.sessionLocked && !underFullscreen
+
+  implicitWidth: usable ? island.reservedWidth : 0
+  implicitHeight: barSize
+
+  Behavior on implicitWidth {
+    enabled: Style.duration(1) > 0
+    SpringAnimation { spring: 4; damping: 0.34; epsilon: 0.5 }
+  }
+
+  PanelWindow {
+    id: panel
+    screen: root.hostWindow ? root.hostWindow.screen : null
+    visible: root.usable && root.hostWindow !== null
+    // While searching it covers the screen, so a click outside can close it.
+    anchors { top: true; left: true; right: true; bottom: island.searching }
+    implicitHeight: 420
+    exclusionMode: ExclusionMode.Ignore
+    color: "transparent"
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.namespace: "rustyisacat-island"
+    WlrLayershell.keyboardFocus: island.searching ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    mask: Region { item: island.searching ? catcher : island.hitbox }
+
+    MouseArea {
+      id: catcher
+      anchors.fill: parent
+      enabled: island.searching
+      onClicked: island.searching = false
+    }
+
+    Island {
+      id: island
+      anchors.fill: parent
+      barHeight: root.barSize
+      widget: root
+    }
+  }
+}
