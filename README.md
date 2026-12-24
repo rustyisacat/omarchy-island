@@ -16,6 +16,12 @@ splits like liquid, and follows your theme's accent colour.
 - Time-synced lyrics for Spotify, looked up on lrclib.net (sends artist and song title)
 - A low battery warning with a power saver button
 - Notifications drop out of it; urgent ones and ones with buttons keep Omarchy's card
+- Hover card with quick toggles: Do Not Disturb, Stay Awake, Night Light, Screen Record and
+  Reminder, plus red warnings for passwordless sudo or login and remote sessions. It can stand
+  in for the `omarchy.indicators` bar widget
+- Type `timer 10`, `timer 90s`, `timer 1h` or `timer stop` in search
+- Optional: `touch ~/.local/state/island-autoclear` and every notification clears itself,
+  urgent ones after 12 seconds (restart the shell afterwards)
 - Screenshots land in it: drag out, copy, edit or delete
 - A drop shelf for files and links
 - USB drives drop in with free space and an eject button

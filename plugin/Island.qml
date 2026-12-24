@@ -124,6 +124,31 @@ Item {
 
   MenuEntries { id: menu }
 
+  Toggles {
+    id: toggles
+    watching: root.mode === "expanded"
+    recording: root.recording
+    onChooseRecording: { root.openSearch(); root.level = "trigger.capture.screenrecord" }
+  }
+  // Omarchy tells its indicators when something changed. While that widget is
+  // off the bar, the island takes the message instead.
+  property bool hasIndicators: true
+  FileView {
+    path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: root.hasIndicators = text().indexOf('"omarchy.indicators"') >= 0
+    onLoadFailed: root.hasIndicators = false
+  }
+  ShellIpc {
+    target: root.hasIndicators ? "" : "omarchy.indicators"
+    function refresh(): void { Islands.list.forEach(function(i) { i.refreshToggles() }) }
+  }
+  function toggleStates() { return toggles.list.map(function(t) { return t.id + "=" + (t.on ? "on" : "off") }).join(" ") }
+  function toggleRefresh() { toggles.read() }
+  function pressToggle(id) { toggles.press(id) }
+  function refreshToggles() { toggles.refresh() }
+
   // Which menu the list is showing; "" is the top.
   property string level: ""
   readonly property string levelName: level && menu.all[level] ? String(menu.all[level].label) : ""
@@ -167,7 +192,7 @@ Item {
   // fade out with it instead of vanishing first.
   property var listed: []
   property string listedFor: ""
-  function keyOf(r) { return r ? String(r.menu || r.file || (r.entry && r.entry.id) || r.web || r.calc) : "" }
+  function keyOf(r) { return r ? String(r.timer !== undefined ? "timer" + r.timer : r.menu || r.file || (r.entry && r.entry.id) || r.web || r.calc) : "" }
   // When rows arrive late for the same question, stay on the row you were on.
   onResultsChanged: {
     if (!searching) return
@@ -176,6 +201,20 @@ Item {
     listedFor = context
     listed = results
     for (var i = 0; was && i < listed.length; i++) if (keyOf(listed[i]) === was) { picked = i; break }
+  }
+
+  // "timer 10", "timer 90s", "timer 1h", "timer stop". A bare number is minutes.
+  function timerRows(q) {
+    var m = q.match(/^timer(?:\s+(stop|off|cancel)|\s*(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)?)?$/)
+    if (!m) return []
+    function row(seconds, name, detail) { return { timer: seconds, name: name, detail: detail || "Timer", glyph: seconds ? "󰔛" : "󰜺" } }
+    var cancel = hasTimer ? [row(0, "Cancel timer", clock(timerEnd - now) + " left")] : []
+    if (m[1]) return cancel
+    if (!m[2]) return cancel.concat([1, 5, 15, 25].map(function(n) { return row(n * 60, n + " minute timer") }))
+    var unit = (m[3] || "m").charAt(0)
+    var seconds = Math.round(Number(m[2]) * (unit === "h" ? 3600 : unit === "s" ? 1 : 60))
+    if (seconds <= 0 || seconds > 86400) return []
+    return [row(seconds, "Start a " + m[2] + (unit === "h" ? " hour" : unit === "s" ? " second" : " minute") + " timer")]
   }
 
   function byRank(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) }
@@ -197,6 +236,8 @@ Item {
   readonly property var results: {
     if (!searching) return []
     var q = query.trim().toLowerCase()
+    var timers = level === "" ? timerRows(q) : []
+    if (timers.length) return timers
     var sum = calculate(query.trim())
     if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }].concat(level === "" && files.answered === query.trim() ? files.found : [])
     if (level === "apps") return appRows(q).sort(byRank)
@@ -255,7 +296,8 @@ Item {
     }
     if (animate) launched.play(pill.x, pill.y, pill.width, pill.height, pill.radius)
     searching = false
-    if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
+    if (result.timer !== undefined) startTimer(result.timer)
+    else if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
     else if (result.file) Quickshell.execDetached(["xdg-open", result.file])
     else if (result.web) Quickshell.execDetached(["xdg-open",
       String(widget ? widget.setting("webSearch", "https://duckduckgo.com/?q=%s") : "https://duckduckgo.com/?q=%s")
@@ -600,6 +642,10 @@ Item {
       t.openSearch()
       return "ok"
     }
+    // For checking the card's switches from a script.
+    function toggles(): string { return root.toggleStates() }
+    // Flips one of the harmless switches, the same as clicking it.
+    function toggle(id: string): string { if (["dnd", "awake", "night"].indexOf(id) < 0) return "dnd, awake or night"; root.pressToggle(id); return "ok" }
     function armedRow(): string { var t = root.searcher(); return t ? t.armed : "" }
     function go(level: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(""); t.level = level; return t.names() }
     function type(text: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(text); return t.names() }
@@ -686,7 +732,11 @@ Item {
   readonly property string mode: searching ? "search" : settingsOpen ? "settings" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
 
   readonly property int small: barHeight - 2
-  readonly property int baseHeight: hasMedia ? (lyrics.available ? 204 : 156) : 112
+  // where the row of toggles starts, then the row, then a running timer
+  readonly property int toggleTop: hasMedia ? (lyrics.available ? 204 : 156) : 76
+  readonly property int baseHeight: toggleTop + 46 + (hasTimer ? 32 : 0)
+  property string hint: ""
+  onOpenChanged: if (!open) hint = ""
   readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
   readonly property int driveHeight: Math.min(2, driveList.length) * 34
   readonly property int shelfHeight: on("shelf") && (shelf.length || dropping) ? 78 : 0
@@ -915,7 +965,7 @@ Item {
     // idle: a camera dot, so it reads as a notch
     Layer {
       active: root.mode === "idle" && (!root.on("shelf") || root.shelf.length === 0)
-      Rectangle { anchors.centerIn: parent; anchors.horizontalCenterOffset: 26; width: 7; height: 7; radius: 3.5; color: "#161a2b" }
+      Rectangle { anchors.centerIn: parent; anchors.horizontalCenterOffset: 26; width: 7; height: 7; radius: 3.5; color: toggles.warning ? "#ff453a" : "#161a2b" }
     }
 
     Layer {
@@ -1470,33 +1520,57 @@ Item {
     }
 
     Layer {
+      active: root.mode === "expanded"
+      Row {
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: root.toggleTop
+        spacing: 6
+        Repeater {
+          model: toggles.list.length
+          Rectangle {
+            id: knob
+            required property int index
+            readonly property var item: toggles.list[index] || ({})
+            width: 34; height: 34; radius: 17
+            color: item.warn ? "#ff453a" : item.on ? root.accent : tap.containsMouse ? "#3a3a3c" : "#1c1c1e"
+            scale: tap.pressed ? 0.88 : tap.containsMouse ? 1.1 : 1
+            Behavior on color { enabled: root.animate; ColorAnimation { duration: 180 } }
+            Behavior on scale { enabled: root.animate; NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+            PlainText { anchors.centerIn: parent; font.pixelSize: 15; text: knob.item.icon || ""; color: knob.item.on ? "#000000" : "#ffffff" }
+            MouseArea {
+              id: tap
+              anchors.fill: parent
+              hoverEnabled: true
+              onContainsMouseChanged: root.hint = containsMouse ? knob.item.name : ""
+              onClicked: toggles.press(knob.item.id)
+            }
+          }
+        }
+      }
+      // the name of the toggle under the pointer, when music has the top
+      PlainText {
+        visible: root.hasMedia && root.hint !== ""
+        anchors.horizontalCenter: parent.horizontalCenter; y: root.toggleTop - 14
+        font.pixelSize: Style.font.bodySmall; color: root.dim; text: root.hint
+      }
+      Rectangle {
+        visible: root.hasTimer
+        x: 16; y: root.toggleTop + 42; width: parent.width - 32; height: 26; radius: 13
+        color: stopper.containsMouse ? "#3a3a3c" : "#1c1c1e"
+        PlainText { anchors.centerIn: parent; color: "#ff9f0a"; text: "Cancel timer · " + root.clock(root.timerEnd - root.now) }
+        MouseArea { id: stopper; anchors.fill: parent; hoverEnabled: true; onClicked: root.startTimer(0) }
+      }
+    }
+
+    Layer {
       active: root.mode === "expanded" && !root.hasMedia
       PlainText {
         x: 22; y: 18
         font.pixelSize: 24; font.bold: true
         text: Qt.formatTime(time.date, "h:mm AP")
       }
-      PlainText { x: 22; y: 50; color: root.dim; text: Qt.formatDate(time.date, "dddd, MMMM d") }
+      PlainText { x: 22; y: 50; width: parent.width - 80; color: root.dim; text: root.hint || Qt.formatDate(time.date, "dddd, MMMM d") }
       PlainText { anchors.right: parent.right; anchors.rightMargin: 22; y: 22; color: root.dim; visible: root.hasBattery; text: "󰁹 " + root.charge + "%" }
-      Row {
-        x: 16; y: 74
-        spacing: 8
-        Repeater {
-          model: root.hasTimer ? [0] : [1, 5, 15, 25]
-          Rectangle {
-            required property int modelData
-            width: root.hasTimer ? 308 : 71; height: 26; radius: 13
-            color: chip.containsMouse ? "#3a3a3c" : "#1c1c1e"
-            scale: chip.pressed ? 0.93 : 1
-            PlainText {
-              anchors.centerIn: parent
-              color: "#ff9f0a"
-              text: parent.modelData ? parent.modelData + " min" : "Cancel timer · " + root.clock(root.timerEnd - root.now)
-            }
-            MouseArea { id: chip; anchors.fill: parent; hoverEnabled: true; onClicked: root.startTimer(parent.modelData * 60) }
-          }
-        }
-      }
     }
   }
 

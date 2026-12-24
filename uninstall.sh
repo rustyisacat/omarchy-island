@@ -39,6 +39,6 @@ fi
 if [[ -d $plugins/$id ]]; then
   omarchy plugin remove "$id" --yes
 fi
-rm -f "$HOME"/.local/state/island-{shelf,launches,timer,settings}.json
+rm -f "$HOME"/.local/state/island-{shelf,launches,timer,settings}.json "$HOME"/.local/state/island-autoclear
 omarchy restart shell
 echo "Removed."

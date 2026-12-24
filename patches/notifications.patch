@@ -1,6 +1,24 @@
---- a/Service.qml	2026-12-23 21:55:59.320813303 -0500
-+++ b/Service.qml	2026-12-23 21:55:59.323167734 -0500
-@@ -205,6 +205,7 @@
+--- a/Service.qml	2026-12-23 22:13:06.799824502 -0500
++++ b/Service.qml	2026-12-23 22:13:06.802235263 -0500
+@@ -164,7 +164,17 @@
+ 
+   // Critical waits for you. Everything else gets at least its urgency's
+   // minimum, stretched up to 30s when the sender asks for longer.
++  // With this file present every card clears itself; urgent ones stay longer.
++  property bool autoClear: false
++  FileView {
++    path: Quickshell.env("HOME") + "/.local/state/island-autoclear"
++    blockLoading: true
++    printErrors: false
++    onLoaded: service.autoClear = true
++  }
++
+   function durationFor(urgency, requested) {
++    if (autoClear) return urgency === NotificationUrgency.Critical ? 12000 : urgency === NotificationUrgency.Low ? 4000 : 5000
+     if (urgency === NotificationUrgency.Critical) return 0
+     var base = urgency === NotificationUrgency.Low ? lowDuration : normalDuration
+     return Math.min(maxDuration, Math.max(base, requested > 0 ? requested : 0))
+@@ -205,6 +215,7 @@
  
    function releaseLive(key) {
      if (!liveKeys[key]) return
@@ -8,7 +26,16 @@
      delete liveKeys[key]
      held = held.filter(function(heldKey) { return heldKey !== key })
    }
-@@ -678,6 +679,12 @@
+@@ -644,7 +655,7 @@
+     // Otherwise the object is destroyed when this handler returns.
+     notification.tracked = true
+ 
+-    row.duration = row.sticky ? 0 : durationFor(notification.urgency, row.expireTimeout)
++    row.duration = row.sticky ? (autoClear ? 12000 : 0) : durationFor(notification.urgency, row.expireTimeout)
+ 
+     var previous = refs[key]
+     refs[key] = notification
+@@ -678,6 +689,12 @@
  
      storePut(row)
  
@@ -21,7 +48,7 @@
      // Only a new card waits while the deck is held; an update changes a card in place.
      if (service.holding() && service.rowIndexFor(key) < 0) {
        var pending = liveKeys[key]
-@@ -692,6 +699,65 @@
+@@ -692,6 +709,65 @@
      service.showRow(row)
    }
  
@@ -87,7 +114,7 @@
    function watchNotification(notification, key) {
      var reservation = liveKeys[key]
      notification.closed.connect(function() {
-@@ -1023,7 +1089,8 @@
+@@ -1023,7 +1099,8 @@
          try { ref.actions[i].invoke() } catch (e) { return false }
          // Copied: the row goes with its card, before the sender answers.
          var at = rowIndexFor(key)
@@ -97,7 +124,7 @@
          raiseFor = { pid: Number(row.senderPid || 0), source: String(row.source || ""), app: String(row.app || "") }
          raiseUntil = Date.now() + 3000
          return true
-@@ -1559,6 +1626,17 @@
+@@ -1559,6 +1636,17 @@
  
      function ping(): string { return "ok" }
  
