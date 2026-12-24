@@ -61,7 +61,7 @@ Anything switched off behaves as it did before.
 To open island search with SUPER+Space, with the Omarchy menu as a fallback, add
 to `~/.config/hypr/bindings.lua`:
 
-    o.rebind("SUPER + SPACE", "Search", [=[[ "$(omarchy-shell island search)" = ok ] || omarchy-menu toggle root]=])
+    o.rebind("SUPER + SPACE", "Search", [=[test "$(omarchy-shell island search)" = ok || omarchy-menu toggle root]=])
 
 ## Glass blur
 
