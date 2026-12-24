@@ -204,6 +204,7 @@ Item {
     level = ""
     menu.check()
     pointerAt = null
+    picked = 0
     searching = true
   }
   function run(result) {
@@ -618,13 +619,16 @@ Item {
   Timer { id: openDelay; interval: 110; onTriggered: root.hovered = true }
   Timer { id: closeDelay; interval: 320; onTriggered: root.hovered = false }
 
+  Timer { id: hush; interval: 500 }
+  onSearchingChanged: if (!searching) { hush.restart(); openDelay.stop(); closeDelay.stop(); hovered = false }
+
   component Spring: SpringAnimation { spring: 4.2; damping: 0.32; epsilon: 0.3 }
   component Layer: Item {
     property bool active: false
     anchors.fill: parent
     opacity: active ? 1 : 0
     scale: active ? 1 : 0.92
-    visible: opacity > 0.01
+    visible: opacity > 0.01 && (active || !root.searching)
     enabled: active
     Behavior on opacity { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
     Behavior on scale { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
@@ -690,7 +694,7 @@ Item {
     }
     HoverHandler {
       onHoveredChanged: {
-        if (hovered) { closeDelay.stop(); openDelay.start() }
+        if (hovered) { closeDelay.stop(); if (!hush.running) openDelay.start() }
         else { openDelay.stop(); closeDelay.restart() }
       }
     }
@@ -976,6 +980,9 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: root.hurried || calm.running ? 0 : Style.duration(130)
         highlightMoveVelocity: -1
+        // otherwise the bar grows to the row's width at 400 px a second
+        highlightResizeDuration: 0
+        highlightResizeVelocity: -1
         highlight: Rectangle { radius: 14; color: "#2c2c2e" }
         // A new list resets the view's own index, so bind it again.
         onModelChanged: {
