@@ -3,10 +3,10 @@
 A Dynamic Island for the Omarchy bar. It sits in the middle, stretches and
 splits like liquid, and follows your theme's accent colour.
 
-![demo](screenshots/demo.gif)
+![demo](preview.gif)
 
+![toggles](screenshots/card.png)
 ![player](screenshots/player.png)
-![split](screenshots/split.png)
 ![search](screenshots/search.png)
 ![screenshot card](screenshots/shot.png)
 
@@ -34,11 +34,22 @@ splits like liquid, and follows your theme's accent colour.
 
 ## Install
 
-Needs Omarchy with the Quickshell bar, at the top of the screen.
+Needs Omarchy with the Quickshell bar, at the top of the screen. It also uses `jq`,
+`python3`, `patch`, `pactl`, `fuser`, `wl-copy`, `gio` and `fd`, which the installer checks for.
+
+The island on its own, which leaves Omarchy's plugins untouched:
+
+    omarchy plugin add https://github.com/rustyisacat/omarchy-island.git --enable
+
+To have notifications, volume and brightness drop out of it too, then run:
+
+    ~/.config/omarchy/plugins/rustyisacat.island/install.sh    # add --with-lock and/or --with-claude
+
+Or install everything from a clone:
 
     git clone https://github.com/rustyisacat/omarchy-island
     cd omarchy-island
-    ./install.sh               # add --with-lock and/or --with-claude
+    ./install.sh
 
 ## Read before installing
 
@@ -84,9 +95,15 @@ For the glass look to blur what is behind it, add to `~/.config/hypr/looknfeel.l
 
 ## Remove
 
-    ./uninstall.sh
+If you ran `install.sh`, this removes the island, the clones it patched (Omarchy's
+originals come back) and the Claude hook:
 
-This removes the island, the clones it patched (Omarchy's originals come back)
-and the Claude hook. Delete the SUPER+D line from your bindings yourself.
+    ~/.config/omarchy/plugins/rustyisacat.island/uninstall.sh
+
+If you only used `omarchy plugin add`:
+
+    omarchy plugin remove rustyisacat.island
+
+Delete any lines you added to your Hyprland config yourself.
 
 MIT. Patched files come from [Omarchy](https://github.com/basecamp/omarchy), also MIT.

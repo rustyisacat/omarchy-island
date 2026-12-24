@@ -18,7 +18,10 @@ for need in jq python3 patch pactl fuser wl-copy gio fd; do
 done
 
 mkdir -p "$plugins/$id"
-cp "$here"/plugin/* "$plugins/$id/"
+# After "omarchy plugin add" this script runs from the installed folder itself.
+if [[ ! $here -ef $plugins/$id ]]; then
+  cp "$here"/{*.qml,*.js,*.py,claude-hook,manifest.json} "$plugins/$id/"
+fi
 chmod +x "$plugins/$id/claude-hook"
 omarchy plugin validate "$plugins/$id"
 omarchy-shell shell rescanPlugins >/dev/null
