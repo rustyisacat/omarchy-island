@@ -55,6 +55,10 @@ Or install everything from a clone:
 
 - Notifications and popups are redirected by cloning Omarchy's built-in plugins
   and patching the copies. **Clones do not receive Omarchy updates.**
+- The installer records what it creates in `~/.local/state/island-install`. It only
+  updates or removes a copy that still matches that record, so your own clones and
+  edits are left alone. Backups go to `~/.local/state/island-backups` and are never
+  deleted.
 - `--with-lock` clones the lock screen. Test it with `omarchy-shell lock preview`.
   If a lock ever misbehaves, switch to a console (Ctrl+Alt+F3), log in and run
   `omarchy plugin disable` with the id of your lock clone.

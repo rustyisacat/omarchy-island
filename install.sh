@@ -2,7 +2,7 @@
 # Installs the island. Options: --with-lock (lock screen), --with-claude (Claude Code status).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-plugins=$HOME/.config/omarchy/plugins
+. "$here/owned.sh"
 id=rustyisacat.island
 lock=0 claude=0
 for arg in "$@"; do
@@ -17,60 +17,71 @@ for need in jq python3 patch pactl fuser wl-copy gio fd; do
   command -v $need >/dev/null || { echo "missing required command: $need" >&2; exit 1; }
 done
 
-mkdir -p "$plugins/$id"
-# After "omarchy plugin add" this script runs from the installed folder itself.
-if [[ ! $here -ef $plugins/$id ]]; then
-  cp "$here"/{*.qml,*.js,*.py,claude-hook,manifest.json} "$plugins/$id/"
+# The island itself. After "omarchy plugin add" this script runs from the
+# installed folder, and there is nothing to copy.
+target=$plugins/$id
+if [[ $here -ef $target ]]; then
+  omarchy plugin validate "$target"
+else
+  new_stage
+  cp "$here"/{*.qml,*.js,*.py,claude-hook,manifest.json} "$stage/"
+  chmod +x "$stage/claude-hook"
+  omarchy plugin validate "$stage"
+  if [[ -e $target || -L $target ]]; then
+    # Unless it is exactly what was installed last time, keep a copy of it.
+    if ! { [[ $(recorded island) == "$target" ]] && unchanged island "$target"; } && ! diff -rq "$stage" "$target" >/dev/null 2>&1; then
+      echo "your current $id differs from what was installed; copy kept in $(backup "$target")"
+    fi
+    swap "$stage" "$target"
+  else
+    mv "$stage" "$target"
+  fi
+  remember island "$target"
 fi
-chmod +x "$plugins/$id/claude-hook"
-omarchy plugin validate "$plugins/$id"
 omarchy-shell shell rescanPlugins >/dev/null
 omarchy bar put $id --section center
 
-clone_of() {
-  local m
-  for m in "$plugins"/*/manifest.json; do
-    [[ $(jq -r '.omarchy.clonedFrom // empty' "$m") == "omarchy.$1" ]] && { dirname "$m"; return; }
-  done
-}
-
-# Clone a built-in plugin and patch the copy. A clone you already have is left
-# alone, and a patch that fails takes its clone with it. Callers test the result,
-# which turns `set -e` off in here, so every step is checked by hand.
+# Clone a built-in plugin and patch the copy. The replacement is built and
+# checked first. A clone this installer did not make, or one you have edited, is
+# left alone. Callers test the result, which turns `set -e` off in here, so every
+# step is checked by hand.
 redirect() {
-  local name=$1 dir source=${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/$1
-  dir=$(clone_of "$name")
+  local name=$1 dir saved
+  if ! build "$name"; then
+    echo "skipped $name: your Omarchy version differs too much for the patch (nothing was changed)"
+    return 1
+  fi
+  dir=$(recorded "$name")
   if [[ -n $dir ]]; then
-    if ! grep -rqE 'islandSender|LockIsland' "$dir" --include='*.qml'; then
-      echo "skipped $name: you already have your own clone of it (see patches/$name.patch)"
+    if ! unchanged "$name" "$dir"; then
+      echo "skipped $name: you have edited $dir, so it is left as it is (see patches/$name.patch)"
       return 1
     fi
-    # The patch backs out cleanly only if the clone carries this version of it.
-    patch -R --dry-run -s -f -d "$dir" -p1 < "$here/patches/$name.patch" >/dev/null 2>&1 && { echo "$name is already patched"; return 0; }
-    local saved=$HOME/.local/state/island-old-$name
-    rm -rf "$saved" && cp -r "$dir" "$saved" || return 1
-    echo "updating $name (your old copy is in $saved)"
-    omarchy plugin remove "$(basename "$dir")" --yes || return 1
+    same_as_built "$dir" && { echo "$name is up to date"; return 0; }
+    cp "$dir/manifest.json" "$stage/manifest.json" && omarchy plugin validate "$stage" || return 1
+    saved=$(backup "$dir") || return 1
+    swap "$stage" "$dir" || return 1
+    remember "$name" "$dir"
+    echo "updated $name (your old copy is in $saved)"
+    return 0
   fi
-  if ! patch --dry-run -s -d "$source" -p1 < "$here/patches/$name.patch" >/dev/null; then
-    echo "skipped $name: your Omarchy version differs too much for the patch"
+  dir=$(clone_of "$name")
+  if [[ -n $dir ]]; then
+    # Made before there was a record: ours only if it is byte for byte the same.
+    same_as_built "$dir" && { remember "$name" "$dir"; echo "$name is already patched"; return 0; }
+    echo "skipped $name: $dir was not made by this version of the installer, so it is left as it is"
     return 1
   fi
   omarchy plugin clone "omarchy.$name" || return 1
   dir=$(clone_of "$name")
   [[ -n $dir ]] || return 1
-  if ! patch -s -d "$dir" -p1 < "$here/patches/$name.patch"; then
-    echo "skipped $name: the patch failed, removing the clone"
-    omarchy plugin remove "$(basename "$dir")" --yes
-    return 1
-  fi
+  rm "$stage/manifest.json" && cp -a "$stage/." "$dir/" || { omarchy plugin remove "$(basename "$dir")" --yes; return 1; }
+  remember "$name" "$dir"
 }
 
 redirect notifications || true
 redirect osd || true
-if ((lock)) && redirect lock; then
-  cp "$here/lock/LockIsland.qml" "$(clone_of lock)/"
-fi
+if ((lock)); then redirect lock || true; fi
 
 if ((claude)); then
   python3 - "$plugins/$id/claude-hook" <<'PY'
