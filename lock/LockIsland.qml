@@ -25,9 +25,17 @@ Rectangle {
   width: hasMedia ? 400 : hasTimer ? 180 : 130
   height: hasMedia ? (hasTimer ? 112 : 84) : 34
   radius: Math.min(height / 2, 30)
-  color: "#000000"
+  property string look: "black"
+  readonly property color accent: Color.accent
+  color: look === "glass" ? "#8c0e0e12" : look === "theme" ? Qt.tint("#000000", Qt.rgba(accent.r, accent.g, accent.b, 0.24)) : "#000000"
   border.width: 1
-  border.color: "#1fffffff"
+  border.color: look === "glass" ? "#66ffffff" : look === "theme" ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#1fffffff"
+  FileView {
+    path: Quickshell.env("HOME") + "/.local/state/island-settings.json"
+    blockLoading: true
+    printErrors: false
+    onLoaded: { try { root.look = String(JSON.parse(text()).theme || "black") } catch (e) {} }
+  }
   Behavior on width { SpringAnimation { spring: 4.2; damping: 0.32 } }
   Behavior on height { SpringAnimation { spring: 4.2; damping: 0.32 } }
 

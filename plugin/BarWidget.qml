@@ -27,7 +27,7 @@ BarWidget {
     screen: root.hostWindow ? root.hostWindow.screen : null
     visible: root.usable && root.hostWindow !== null
     // While searching it covers the screen, so a click outside can close it.
-    anchors { top: true; left: true; right: true; bottom: island.searching }
+    anchors { top: true; left: true; right: true; bottom: island.searching || island.settingsOpen }
     implicitHeight: 420
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
@@ -35,13 +35,13 @@ BarWidget {
     WlrLayershell.namespace: "rustyisacat-island"
     WlrLayershell.keyboardFocus: island.searching ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    mask: Region { item: island.searching ? catcher : island.hitbox }
+    mask: Region { item: island.searching || island.settingsOpen ? catcher : island.hitbox }
 
     MouseArea {
       id: catcher
       anchors.fill: parent
-      enabled: island.searching
-      onClicked: island.searching = false
+      enabled: island.searching || island.settingsOpen
+      onClicked: { island.searching = false; island.settingsOpen = false }
     }
 
     Island {

@@ -21,8 +21,39 @@ Item {
   readonly property bool animate: Style.duration(1) > 0
 
   // Features named in the widget's "disable" setting are switched off.
-  readonly property var disabled: widget ? widget.setting("disable", []) : []
+  // The settings panel writes its own file; until it has, shell.json decides.
+  property var chosen: null
+  property string theme: "black"
+  property bool settingsOpen: false
+  readonly property var disabled: chosen || (widget ? widget.setting("disable", []) : [])
   function on(feature) { return disabled.indexOf(feature) < 0 }
+  FileView {
+    id: settingsFile
+    path: Quickshell.env("HOME") + "/.local/state/island-settings.json"
+    blockLoading: true
+    printErrors: false
+    Component.onCompleted: {
+      try {
+        var d = JSON.parse(text())
+        if (Array.isArray(d.disable)) root.chosen = d.disable
+        if (["black", "glass", "theme"].indexOf(d.theme) >= 0) root.theme = d.theme
+      } catch (e) {}
+    }
+  }
+  function save() { settingsFile.setText(JSON.stringify({ disable: disabled, theme: theme })) }
+  function flip(feature) {
+    var next = disabled.filter(function(f) { return f !== feature })
+    if (next.length === disabled.length) next.push(feature)
+    chosen = next
+    save()
+  }
+  function look(name) { theme = name; save() }
+
+  // Every look stays dark enough for the white text on it.
+  readonly property color fill: theme === "glass" ? "#8c0e0e12"
+    : theme === "theme" ? Qt.tint("#000000", Qt.rgba(accent.r, accent.g, accent.b, 0.24)) : "#000000"
+  readonly property color edge: theme === "glass" ? "#66ffffff"
+    : theme === "theme" ? Qt.rgba(accent.r, accent.g, accent.b, 0.75) : "#1fffffff"
 
   // ---- media ----
   readonly property var player: {
@@ -378,6 +409,13 @@ Item {
     }
     // Shows the low battery card, to see what it looks like.
     function lowBattery(percent: string): string { root.warn(Math.max(1, Math.min(100, Number(percent) || 9))); return "ok" }
+    function settings(): string {
+      if (!root.widget || !root.widget.usable) return "no"
+      root.searching = false
+      root.settingsOpen = !root.settingsOpen
+      return "ok"
+    }
+    function theme(name: string): string { if (["black", "glass", "theme"].indexOf(name) < 0) return "black, glass or theme"; root.look(name); return "ok" }
     function lyric(): string { return lyrics.available ? lyrics.index + "/" + lyrics.lines.length : "none" }
     function search(): string {
       if (!root.widget || !root.widget.usable || !root.on("search")) return "no"
@@ -452,7 +490,7 @@ Item {
   }
   readonly property string primary: live.length ? live[0] : "idle"
   readonly property string secondary: live.length > 1 ? live[1] : ""
-  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
+  readonly property string mode: searching ? "search" : settingsOpen ? "settings" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
 
   readonly property int small: barHeight - 2
   readonly property int baseHeight: hasMedia ? (lyrics.available ? 204 : 156) : 112
@@ -463,6 +501,7 @@ Item {
     switch (mode) {
     case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
     case "search": return Qt.size(440, 56 + (results.length ? results.length * 40 + 8 : query ? 36 : 0))
+    case "settings": return Qt.size(420, 340)
     case "battery": return Qt.size(380, 92)
     case "drive": return Qt.size(400, 92)
     case "download": return Qt.size(270, small)
@@ -477,7 +516,7 @@ Item {
     default: return Qt.size(90, small)
     }
   }
-  readonly property bool bubbled: secondary !== "" && !warnAt && !card && !shotShown && !searching && !open && !flash && !note
+  readonly property bool bubbled: secondary !== "" && !settingsOpen && !warnAt && !card && !shotShown && !searching && !open && !flash && !note
   // Room kept in the bar: the compact shape, mirrored for the bubble so the pill
   // stays in the middle. Opening the island never pushes the bar around.
   readonly property int reservedWidth: {
@@ -584,10 +623,10 @@ Item {
     readonly property real edge: r * 0.92
     readonly property real waist: edge * (1 - Math.max(0, gap) / 7)
     readonly property real pinch: 2 * waist - edge
-    visible: bubble.visible && gap < 7 && gap > -r
+    visible: root.theme !== "glass" && bubble.visible && gap < 7 && gap > -r
     preferredRendererType: Shape.CurveRenderer
     ShapePath {
-      fillColor: "#000000"
+      fillColor: root.fill
       strokeColor: "transparent"
       startX: neck.ax; startY: neck.cy - neck.edge
       PathQuad { x: neck.bx; y: neck.cy - neck.edge; controlX: (neck.ax + neck.bx) / 2; controlY: neck.cy - neck.pinch }
@@ -612,10 +651,10 @@ Item {
     width: root.size.width
     height: root.size.height
     radius: Math.min(height / 2, 30)
-    color: "#000000"
+    color: root.fill
     clip: true
     border.width: 1
-    border.color: "#1fffffff"
+    border.color: root.edge
     Behavior on width { enabled: root.animate; Spring {} }
     Behavior on height { enabled: root.animate; Spring {} }
 
@@ -870,6 +909,29 @@ Item {
         font.pixelSize: Style.font.bodySmall
         text: !root.download ? "" : root.download.progress >= 0 ? Math.round(root.download.progress * 100) + "%"
           : root.bytes(root.download.bytes) + (root.download.speed > 0 ? " · " + root.bytes(root.download.speed) + "/s" : "")
+      }
+    }
+
+    Layer {
+      active: root.mode === "settings"
+      Settings {
+        anchors.fill: parent
+        disabled: root.disabled; theme: root.theme; accent: root.accent
+        onToggle: function(feature) { root.flip(feature) }
+        onPick: function(name) { root.look(name) }
+        onClosed: root.settingsOpen = false
+      }
+    }
+
+    // the way into settings, on the opened island
+    Layer {
+      active: root.mode === "expanded"
+      Rectangle {
+        anchors.right: parent.right; anchors.rightMargin: 16; y: root.hasMedia ? 118 : 44
+        width: 24; height: 24; radius: 12
+        color: cog.containsMouse ? "#3a3a3c" : "transparent"
+        PlainText { anchors.centerIn: parent; text: "󰒓"; color: root.dim; rotation: cog.containsMouse ? 90 : 0; Behavior on rotation { NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutBack } } }
+        MouseArea { id: cog; anchors.fill: parent; hoverEnabled: true; onClicked: root.settingsOpen = true }
       }
     }
 
@@ -1150,9 +1212,9 @@ Item {
     property real sep: root.bubbled ? 1 : 0
     Behavior on sep { enabled: root.animate; NumberAnimation { duration: 520; easing.type: Easing.OutBack; easing.overshoot: 1.1 } }
     x: pill.x + pill.width - width + sep * (width + 8)
-    color: "#000000"
+    color: root.fill
     border.width: 1
-    border.color: "#1fffffff"
+    border.color: root.edge
     visible: sep > 0.02
     Arrow { anchors.centerIn: parent; visible: root.secondary === "download"; running: visible && bubble.visible; tint: root.accent }
     ClaudeStar { anchors.centerIn: parent; size: 14; visible: root.secondary === "claude"; busy: visible && bubble.visible; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)) }
