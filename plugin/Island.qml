@@ -218,6 +218,36 @@ Item {
     ignore: ["echo-cancel"].concat(root.widget ? root.widget.setting("ignoreMics", []) : [])
   }
 
+  // ---- downloads ----
+  Downloads {
+    id: downloads
+    onFinished: function(name) { if (root.on("downloads")) root.announce("󰄬", root.plain(name, 40), -1, 4500, "done") }
+  }
+  readonly property var download: on("downloads") ? downloads.current : null
+  function bytes(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + " GB"
+    if (n >= 1e6) return Math.round(n / 1e6) + " MB"
+    return Math.round(n / 1e3) + " KB"
+  }
+
+  // ---- removable drives ----
+  Drives {
+    id: drives
+    onPlugged: function(drive) {
+      if (!root.on("drives")) return
+      root.card = drive
+      cardTimer.restart()
+    }
+    onEjected: function(name, ok) {
+      root.card = null
+      if (ok) root.announce("󰄬", root.plain(name, 30) + " is safe to unplug", -1, 4500, "done")
+      else root.announce("󰀪", root.plain(name, 30) + " is busy", -1, 4500)
+    }
+  }
+  property var card: null
+  Timer { id: cardTimer; interval: 8000; onTriggered: if (root.hovered) restart(); else root.card = null }
+  readonly property var driveList: on("drives") ? drives.drives : []
+
   // ---- Claude Code sessions (sent here by claude-hook) ----
   property var claudes: ({})
   readonly property var claudeList: Object.keys(claudes).map(function(k) { return claudes[k] })
@@ -343,6 +373,10 @@ Item {
       try {
         var p = JSON.parse(payload)
         if (!root.on(p.shot ? "screenshots" : "notifications")) return "no"
+        if (p.app === "udiskie" && root.on("drives")) {
+          Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
+          return "ok"
+        }
         if (p.shot) {
           Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
           root.showShot(String(p.shot), Array.isArray(p.edit) ? p.edit.map(String) : [])
@@ -381,6 +415,7 @@ Item {
     if (recording && on("recording")) list.push("record")
     if (hasTimer) list.push("timer")
     if (job) list.push("job")
+    if (download) list.push("download")
     if (claudeTop && !claudeNeeds) list.push("claude")
     if (hasMedia) list.push("media")
     // Music keeps the pill; the others fit a bubble better.
@@ -389,16 +424,19 @@ Item {
   }
   readonly property string primary: live.length ? live[0] : "idle"
   readonly property string secondary: live.length > 1 ? live[1] : ""
-  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
+  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
 
   readonly property int small: barHeight - 2
   readonly property int baseHeight: hasMedia ? 156 : 112
   readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
+  readonly property int driveHeight: Math.min(2, driveList.length) * 34
   readonly property int shelfHeight: on("shelf") && (shelf.length || dropping) ? 78 : 0
   readonly property var size: {
     switch (mode) {
-    case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + shelfHeight)
+    case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
     case "search": return Qt.size(440, 56 + (results.length ? results.length * 40 + 8 : query ? 36 : 0))
+    case "drive": return Qt.size(400, 92)
+    case "download": return Qt.size(270, small)
     case "shot": return Qt.size(400, 96)
     case "notify": return Qt.size(400, 72)
     case "claude": return Qt.size(220, small)
@@ -410,12 +448,12 @@ Item {
     default: return Qt.size(90, small)
     }
   }
-  readonly property bool bubbled: secondary !== "" && !shotShown && !searching && !open && !flash && !note
+  readonly property bool bubbled: secondary !== "" && !card && !shotShown && !searching && !open && !flash && !note
   // Room kept in the bar: the compact shape, mirrored for the bubble so the pill
   // stays in the middle. Opening the island never pushes the bar around.
   readonly property int reservedWidth: {
     var w = flash ? (flash.title ? 300 : 240)
-      : primary === "media" ? 230 : primary === "claude" ? 220 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
+      : primary === "media" ? 230 : primary === "claude" ? 220 : primary === "download" ? 270 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
     return w + (secondary !== "" ? 2 * (small + 8) : 0) + (on("privacy") && (privacy.mic || privacy.camera) ? 40 : 12)
   }
 
@@ -783,6 +821,83 @@ Item {
     }
 
     Layer {
+      active: root.mode === "download"
+      Liquid {
+        anchors.fill: parent; anchors.margins: 2; radius: height / 2
+        running: root.mode === "download"; tint: root.accent
+        level: root.download && root.download.progress >= 0 ? root.download.progress : 1
+        opacity: root.download && root.download.progress >= 0 ? 1 : 0.4
+      }
+      Arrow { x: 11; anchors.verticalCenter: parent.verticalCenter; running: root.mode === "download" }
+      PlainText { x: 34; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 148; text: root.download ? root.plain(root.download.name, 60) : "" }
+      PlainText {
+        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        font.pixelSize: Style.font.bodySmall
+        text: !root.download ? "" : root.download.progress >= 0 ? Math.round(root.download.progress * 100) + "%"
+          : root.bytes(root.download.bytes) + (root.download.speed > 0 ? " · " + root.bytes(root.download.speed) + "/s" : "")
+      }
+    }
+
+    Layer {
+      active: root.mode === "drive"
+      MoveIcon { x: 18; y: 24; width: 40; font.pixelSize: 34; color: root.accent; text: "󰕓"; motion: "drop"; trigger: root.card }
+      PlainText { x: 72; y: 14; width: parent.width - 90; font.bold: true; text: root.card ? root.plain(root.card.name, 40) : "" }
+      PlainText {
+        x: 72; y: 33; width: 170; color: root.dim; font.pixelSize: Style.font.bodySmall
+        text: !root.card ? "" : root.card.free >= 0 ? root.bytes(root.card.free) + " free of " + root.bytes(root.card.size) : root.bytes(root.card.size)
+      }
+      Meter {
+        x: 72; y: 62; width: 140
+        visible: !!root.card && root.card.free >= 0
+        value: root.card && root.card.size > 0 ? 1 - root.card.free / root.card.size : 0
+      }
+      Row {
+        anchors.right: parent.right; anchors.rightMargin: 14; y: 46; spacing: 8
+        Repeater {
+          model: ["Open", "Eject"]
+          Rectangle {
+            required property string modelData
+            width: 66; height: 28; radius: 14
+            visible: modelData === "Eject" || (!!root.card && root.card.mount !== "")
+            color: press.containsMouse ? "#3a3a3c" : "#1c1c1e"
+            scale: press.pressed ? 0.9 : 1
+            PlainText { anchors.centerIn: parent; text: parent.modelData }
+            MouseArea {
+              id: press
+              anchors.fill: parent
+              hoverEnabled: true
+              onClicked: {
+                if (parent.modelData === "Eject") drives.eject(root.card)
+                else { Quickshell.execDetached(["xdg-open", root.card.mount]); root.card = null }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Layer {
+      active: root.mode === "expanded"
+      Repeater {
+        model: root.driveList.slice(0, 2)
+        Item {
+          id: entry
+          required property var modelData
+          required property int index
+          x: 22; y: root.baseHeight + root.claudeHeight + index * 34; width: parent.width - 44; height: 30
+          PlainText { anchors.verticalCenter: parent.verticalCenter; text: "󰕓"; color: root.accent; font.pixelSize: 16 }
+          PlainText { x: 26; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 110; text: root.plain(entry.modelData.name, 40) }
+          Rectangle {
+            anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+            width: 62; height: 24; radius: 12; color: out.containsMouse ? "#3a3a3c" : "#1c1c1e"
+            PlainText { anchors.centerIn: parent; text: "Eject" }
+            MouseArea { id: out; anchors.fill: parent; hoverEnabled: true; onClicked: drives.eject(entry.modelData) }
+          }
+        }
+      }
+    }
+
+    Layer {
       active: root.mode === "shot"
       ShotCard { id: shot; anchors.fill: parent; onFinished: root.shotShown = false }
     }
@@ -842,7 +957,7 @@ Item {
       }
       Rectangle {
         visible: root.shelfHeight > 0
-        x: 12; y: root.baseHeight + root.claudeHeight; width: parent.width - 24; height: 68
+        x: 12; y: root.baseHeight + root.claudeHeight + root.driveHeight; width: parent.width - 24; height: 68
         radius: 16
         color: root.dropping ? "#2c2c2e" : "#141416"
         border.width: 1
@@ -955,12 +1070,13 @@ Item {
     border.width: 1
     border.color: "#1fffffff"
     visible: sep > 0.02
+    Arrow { anchors.centerIn: parent; visible: root.secondary === "download"; running: visible && bubble.visible; tint: root.accent }
     ClaudeStar { anchors.centerIn: parent; size: 14; visible: root.secondary === "claude"; busy: visible && bubble.visible; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)) }
     TimerRing { anchors.centerIn: parent; visible: root.secondary === "timer"; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)); remaining: root.timerLength > 0 ? (root.timerEnd - root.now) / root.timerLength : 0 }
     Glyph {
       anchors.centerIn: parent
       opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1))
-      visible: root.secondary !== "claude" && root.secondary !== "timer"
+      visible: root.secondary !== "claude" && root.secondary !== "timer" && root.secondary !== "download"
       text: root.secondary === "record" ? "󰑊" : root.secondary === "timer" ? "󰔛" : root.secondary === "job" ? "󰒓" : "󰎇"
       color: root.secondary === "claude" ? "#d97757" : root.secondary === "record" ? "#ff453a" : root.secondary === "timer" ? "#ff9f0a" : root.accent
     }

@@ -16,6 +16,8 @@ splits like liquid, and follows your theme's accent colour.
 - Notifications drop out of it; urgent ones and ones with buttons keep Omarchy's card
 - Screenshots land in it: drag out, copy, edit or delete
 - A drop shelf for files and links
+- USB drives drop in with free space and an eject button
+- Browser downloads show size and speed; Steam downloads show percent
 - App search and a calculator (`omarchy-shell island search`)
 - Orange and green dots while the mic or camera is in use
 - Optional: Claude Code status, and music and timer on the lock screen
@@ -48,7 +50,7 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
     { "id": "rustyisacat.island", "disable": ["notifications", "privacy"] }
 
 Names: `media`, `popups` (volume and brightness), `notifications`, `screenshots`,
-`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`.
+`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`.
 Anything switched off behaves as it did before.
 
 ## Your own progress bars
