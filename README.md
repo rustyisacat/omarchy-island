@@ -13,6 +13,8 @@ splits like liquid, and follows your theme's accent colour.
 ## What it does
 
 - Music with controls, timers, screen recording, volume, brightness, charging, Bluetooth
+- Time-synced lyrics for Spotify, looked up on lrclib.net (sends artist and song title)
+- A low battery warning with a power saver button
 - Notifications drop out of it; urgent ones and ones with buttons keep Omarchy's card
 - Screenshots land in it: drag out, copy, edit or delete
 - A drop shelf for files and links
@@ -50,7 +52,7 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
     { "id": "rustyisacat.island", "disable": ["notifications", "privacy"] }
 
 Names: `media`, `popups` (volume and brightness), `notifications`, `screenshots`,
-`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`.
+`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`, `lyrics`, `battery`.
 Anything switched off behaves as it did before.
 
 ## Your own progress bars

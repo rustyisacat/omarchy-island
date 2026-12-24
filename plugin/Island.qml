@@ -218,6 +218,31 @@ Item {
     ignore: ["echo-cancel"].concat(root.widget ? root.widget.setting("ignoreMics", []) : [])
   }
 
+  // ---- lyrics ----
+  Lyrics {
+    id: lyrics
+    player: root.player
+    enabled_: root.on("lyrics") && root.on("media")
+    players: root.widget ? root.widget.setting("lyricsPlayers", ["spotify"]) : []
+  }
+  readonly property bool singing: lyrics.available && playing
+
+  // ---- low battery ----
+  property int warnAt: 0
+  property int warned: 101
+  readonly property bool low: on("battery") && UPower.onBattery && charge > 0 && charge <= 20
+  onChargeChanged: checkBattery()
+  Connections { target: UPower; function onOnBatteryChanged() { if (!UPower.onBattery) { root.warnAt = 0; root.warned = 101 } else root.checkBattery() } }
+  function checkBattery() {
+    if (!settled || !low) return
+    var step = charge <= 5 ? 5 : charge <= 10 ? 10 : 20
+    if (step >= warned) return
+    warned = step
+    warn(charge)
+  }
+  function warn(percent) { warnAt = percent; batteryTimer.restart() }
+  Timer { id: batteryTimer; interval: 10000; onTriggered: if (root.hovered) restart(); else root.warnAt = 0 }
+
   // ---- downloads ----
   Downloads {
     id: downloads
@@ -351,6 +376,9 @@ Item {
       root.announce("󰄬", title.slice(0, 60), -1, 4000, "done")
       return "ok"
     }
+    // Shows the low battery card, to see what it looks like.
+    function lowBattery(percent: string): string { root.warn(Math.max(1, Math.min(100, Number(percent) || 9))); return "ok" }
+    function lyric(): string { return lyrics.available ? lyrics.index + "/" + lyrics.lines.length : "none" }
     function search(): string {
       if (!root.widget || !root.widget.usable || !root.on("search")) return "no"
       if (root.searching) root.searching = false; else root.openSearch()
@@ -424,10 +452,10 @@ Item {
   }
   readonly property string primary: live.length ? live[0] : "idle"
   readonly property string secondary: live.length > 1 ? live[1] : ""
-  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
+  readonly property string mode: searching ? "search" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
 
   readonly property int small: barHeight - 2
-  readonly property int baseHeight: hasMedia ? 156 : 112
+  readonly property int baseHeight: hasMedia ? (lyrics.available ? 204 : 156) : 112
   readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
   readonly property int driveHeight: Math.min(2, driveList.length) * 34
   readonly property int shelfHeight: on("shelf") && (shelf.length || dropping) ? 78 : 0
@@ -435,25 +463,26 @@ Item {
     switch (mode) {
     case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
     case "search": return Qt.size(440, 56 + (results.length ? results.length * 40 + 8 : query ? 36 : 0))
+    case "battery": return Qt.size(380, 92)
     case "drive": return Qt.size(400, 92)
     case "download": return Qt.size(270, small)
     case "shot": return Qt.size(400, 96)
     case "notify": return Qt.size(400, 72)
     case "claude": return Qt.size(220, small)
     case "flash": return Qt.size(flash.title ? 300 : 240, small)
-    case "media": return Qt.size(230, small)
+    case "media": return Qt.size(singing ? 420 : 230, small)
     case "record": return Qt.size(130, small)
     case "timer": return Qt.size(130, small)
     case "job": return Qt.size(250, small)
     default: return Qt.size(90, small)
     }
   }
-  readonly property bool bubbled: secondary !== "" && !card && !shotShown && !searching && !open && !flash && !note
+  readonly property bool bubbled: secondary !== "" && !warnAt && !card && !shotShown && !searching && !open && !flash && !note
   // Room kept in the bar: the compact shape, mirrored for the bubble so the pill
   // stays in the middle. Opening the island never pushes the bar around.
   readonly property int reservedWidth: {
     var w = flash ? (flash.title ? 300 : 240)
-      : primary === "media" ? 230 : primary === "claude" ? 220 : primary === "download" ? 270 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
+      : primary === "media" ? (singing ? 420 : 230) : primary === "claude" ? 220 : primary === "download" ? 270 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
     return w + (secondary !== "" ? 2 * (small + 8) : 0) + (on("privacy") && (privacy.mic || privacy.camera) ? 40 : 12)
   }
 
@@ -599,7 +628,13 @@ Item {
     Layer {
       active: root.mode === "media"
       Art { x: 6; anchors.verticalCenter: parent.verticalCenter; width: root.small - 6; height: width }
+      Karaoke {
+        visible: root.singing
+        x: 34; width: parent.width - 68; height: parent.height
+        text: lyrics.line; fraction: lyrics.fraction; tint: "#ffffff"; size: Style.font.bodySmall
+      }
       PlainText {
+        visible: !root.singing
         anchors.centerIn: parent
         width: parent.width - 80
         horizontalAlignment: Text.AlignHCenter
@@ -839,6 +874,45 @@ Item {
     }
 
     Layer {
+      id: batteryLayer
+      active: root.mode === "battery"
+      Liquid {
+        anchors.fill: parent; anchors.margins: 2; radius: 28
+        running: batteryLayer.active; tint: "#ff453a"
+        level: root.warnAt / 100
+      }
+      Rectangle {
+        anchors.fill: parent; radius: 30; color: "transparent"
+        border.width: 2; border.color: "#ff453a"
+        SequentialAnimation on opacity {
+          running: batteryLayer.active && root.animate; loops: Animation.Infinite
+          NumberAnimation { from: 0.1; to: 1; duration: 500; easing.type: Easing.InOutSine }
+          NumberAnimation { to: 0.1; duration: 500; easing.type: Easing.InOutSine }
+        }
+      }
+      MoveIcon { x: 20; y: 28; width: 34; font.pixelSize: 30; color: "#ff453a"; text: "󰂃"; motion: "shake"; trigger: root.warnAt }
+      PlainText { x: 68; y: 24; font.bold: true; font.pixelSize: Style.font.subtitle; text: "Low battery" }
+      PlainText { x: 68; y: 48; text: root.warnAt + "% left" }
+      Rectangle {
+        anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
+        width: 108; height: 32; radius: 16
+        color: saver.containsMouse ? "#3a3a3c" : "#1c1c1e"
+        scale: saver.pressed ? 0.92 : 1
+        PlainText { anchors.centerIn: parent; text: "Power saver"; color: "#ffd60a" }
+        MouseArea {
+          id: saver
+          anchors.fill: parent
+          hoverEnabled: true
+          onClicked: {
+            Quickshell.execDetached(["powerprofilesctl", "set", "power-saver"])
+            root.warnAt = 0
+            root.announce("󰌪", "Power saver on", -1, 2500, "done")
+          }
+        }
+      }
+    }
+
+    Layer {
       active: root.mode === "drive"
       MoveIcon { x: 18; y: 24; width: 40; font.pixelSize: 34; color: root.accent; text: "󰕓"; motion: "drop"; trigger: root.card }
       PlainText { x: 72; y: 14; width: parent.width - 90; font.bold: true; text: root.card ? root.plain(root.card.name, 40) : "" }
@@ -1010,6 +1084,16 @@ Item {
     Layer {
       active: root.mode === "expanded" && root.hasMedia
       Art { x: 18; y: 18; width: 64; height: 64 }
+      Karaoke {
+        visible: lyrics.available
+        x: 18; y: 154; width: parent.width - 36; height: 22
+        text: lyrics.line; fraction: lyrics.fraction; tint: root.accent; size: Style.font.subtitle
+      }
+      PlainText {
+        visible: lyrics.available
+        x: 18; y: 178; width: parent.width - 36; horizontalAlignment: Text.AlignHCenter
+        color: "#4a4a4e"; font.pixelSize: Style.font.bodySmall; text: lyrics.next
+      }
       PlainText { x: 96; y: 28; width: parent.width - 150; font.bold: true; font.pixelSize: Style.font.subtitle; text: root.player ? root.player.trackTitle : "" }
       PlainText { x: 96; y: 52; width: parent.width - 150; color: root.dim; text: root.player ? root.player.trackArtist : "" }
       Bars { x: parent.width - 42; y: 34; height: 22; playing: root.playing; tint: root.accent }
