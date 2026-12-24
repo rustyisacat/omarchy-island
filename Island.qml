@@ -126,6 +126,7 @@ Item {
 
   Toggles {
     id: toggles
+    sudoButton: root.on("sudo")
     watching: root.mode === "expanded"
     recording: root.recording
     onChooseRecording: { root.openSearch(); root.level = "trigger.capture.screenrecord" }
@@ -144,6 +145,11 @@ Item {
     target: root.hasIndicators ? "" : "omarchy.indicators"
     function refresh(): void { Islands.list.forEach(function(i) { i.refreshToggles() }) }
   }
+  function showQr() { qr.make() }
+  function toggleQr() { if (qr.shown) qr.close(); else qr.make() }
+  function startScan() { scanner.pick() }
+  // to see the animation without touching the cable
+  function showUnplug() { announce("󰁹", "Unplugged", charge / 100, 2600, "unplug") }
   function toggleStates() { return toggles.list.map(function(t) { return t.id + "=" + (t.on ? "on" : "off") }).join(" ") }
   function toggleRefresh() { toggles.read() }
   function pressToggle(id) { toggles.press(id) }
@@ -151,7 +157,7 @@ Item {
 
   // Which menu the list is showing; "" is the top.
   property string level: ""
-  readonly property string levelName: level && menu.all[level] ? String(menu.all[level].label) : ""
+  readonly property string levelName: level.charAt(0) === "@" ? panels.title(level) : level && menu.all[level] ? String(menu.all[level].label) : ""
   property bool hurried: false
   signal paged()
   onLevelChanged: {
@@ -169,6 +175,7 @@ Item {
   onPaged: if (searching) { if (hurried) settleRows(); else dealRows() }
   Timer { id: calm; interval: 260; onTriggered: root.hurried = false }
   function back() {
+    if (direct) { searching = false; return }
     var parts = level.split(".")
     var left = level
     parts.pop()
@@ -192,7 +199,7 @@ Item {
   // fade out with it instead of vanishing first.
   property var listed: []
   property string listedFor: ""
-  function keyOf(r) { return r ? String(r.timer !== undefined ? "timer" + r.timer : r.menu || r.file || (r.entry && r.entry.id) || r.web || r.calc) : "" }
+  function keyOf(r) { return r ? String(r.key !== undefined ? r.key : r.timer !== undefined ? "timer" + r.timer : r.menu || r.file || (r.entry && r.entry.id) || r.web || r.calc) : "" }
   // When rows arrive late for the same question, stay on the row you were on.
   onResultsChanged: {
     if (!searching) return
@@ -224,6 +231,22 @@ Item {
     query: root.searching && root.level === "" ? root.query.trim() : ""
   }
 
+  Panels { id: panels; level: root.searching && root.level.charAt(0) === "@" ? root.level : ""; onShowQr: qr.make(); onScanQr: scanner.pick(); qrOn: root.on("qr") }
+
+  Scan {
+    id: scanner
+    onFailed: function(why) { root.announce("󰐲", why, -1, 3000) }
+  }
+  Timer { interval: 30000; running: root.mode === "scan" && !root.hovered; onTriggered: scanner.close() }
+
+  // ---- the clipboard as a QR code ----
+  Qr {
+    id: qr
+    onFailed: function(why) { root.announce("󰐲", why, -1, 3000) }
+  }
+  Timer { interval: 60000; running: root.mode === "qr" && !root.hovered; onTriggered: qr.close() }
+  property bool direct: false      // a page opened by its own shortcut: Esc leaves at once
+
   // Power actions that lose your work take a second Enter.
   readonly property var risky: ["system.shutdown", "system.reboot", "system.logout", "system.firmware", "system.hibernate"]
   property string armed: ""
@@ -236,6 +259,7 @@ Item {
   readonly property var results: {
     if (!searching) return []
     var q = query.trim().toLowerCase()
+    if (level.charAt(0) === "@") return panels.rows(q)
     var timers = level === "" ? timerRows(q) : []
     if (timers.length) return timers
     var sum = calculate(query.trim())
@@ -256,6 +280,7 @@ Item {
     }
     var out = found.sort(byRank).slice(0, 30)
     if (level !== "") return out
+    out = panels.matching(q).concat(out)
     // Files come after apps and settings; the web only when nothing else matched.
     // Until the new answer is in, keep the rows that still match.
     if (files.answered === query.trim()) out = out.concat(files.found)
@@ -269,6 +294,7 @@ Item {
     query = ""
     armed = ""
     level = ""
+    direct = false
     listedFor = "new"
     menu.checkSoon(260)
     pointerAt = null
@@ -287,6 +313,11 @@ Item {
       }
       // Quick repeats are not a second press; each one restarts the wait.
       if (Date.now() - armedAt < 600) { armedAt = Date.now(); return }
+    }
+    if (result.act) {
+      if (!result.keep) searching = false
+      result.act()
+      return
     }
     if (result.folder) {
       var next_ = result.target
@@ -321,7 +352,7 @@ Item {
   Timer { interval: 1500; running: true; onTriggered: { root.settled = true; root.checkBattery() } }
   // "Done" and alarms wait until they can be seen; volume and the like just expire.
   Timer { id: flashTimer; running: false; onTriggered: root.flash = null }
-  readonly property bool canFlash: !(searching || settingsOpen || dropping || draggingOut || shotShown || warnAt || card || note || open)
+  readonly property bool canFlash: !(searching || settingsOpen || dropping || draggingOut || shotShown || warnAt || qr.shown || scanner.shown || card || note || open)
   function showFlash(what, ms) {
     flash = what
     flashTimer.stop()
@@ -338,7 +369,7 @@ Item {
   property var sparked: null
   function sparkle() {
     var what = mode === "notify" && note ? "note " + note.key
-      : mode === "flash" && flash && ["done", "alarm", "knock"].indexOf(flash.kind) >= 0 ? flash : null
+      : mode === "flash" && flash && ["done", "alarm", "knock", "fail"].indexOf(flash.kind) >= 0 ? flash : null
     if (!what || what === sparked) return
     sparked = what
     glow.play()
@@ -346,7 +377,7 @@ Item {
   function announce(icon, title, value, ms, kind) {
     if (!settled) return
     showFlash({ icon: icon, title: title, value: value === undefined ? -1 : value, kind: kind || "" }, ms || 1800)
-    if (kind === "alarm") shaker.restart()
+    if (kind === "alarm" || kind === "fail") shaker.restart()
   }
 
   readonly property var sink: Pipewire.defaultAudioSink
@@ -369,7 +400,9 @@ Item {
   Connections {
     target: UPower
     function onOnBatteryChanged() {
-      if (root.on("charging")) root.announce(UPower.onBattery ? "󰁹" : "󰂄", UPower.onBattery ? "On battery" : "Charging", root.charge / 100, 2600, UPower.onBattery ? "" : "charge")
+      if (!root.on("charging")) return
+      if (UPower.onBattery) root.announce("󰁹", root.on("unplug") ? "Unplugged" : "On battery", root.charge / 100, 2600, root.on("unplug") ? "unplug" : "")
+      else root.announce("󰂄", "Charging", root.charge / 100, 2600, "charge")
     }
   }
 
@@ -379,8 +412,28 @@ Item {
       required property var modelData
       target: modelData
       function onConnectedChanged() {
+        if (root.on("headset") && modelData.connected && String(modelData.icon).indexOf("audio") === 0) { root.showHeadset(modelData); return }
         if (root.on("bluetooth")) root.announce(modelData.connected ? "󰂱" : "󰂲",
           modelData.name + (modelData.connected ? " connected" : " disconnected"), -1, 2600)
+      }
+    }
+  }
+
+  function showHeadset(device) {
+    if (settled && on("bluetooth")) showFlash({ icon: "󰋋", title: String(device.name), value: -1, kind: "headset", device: device }, 3500)
+  }
+
+  // ---- Caps Lock ----
+  // The keyboard lights are only readable, not watchable, so look a few times a
+  // second from one shell that never starts another program.
+  Process {
+    running: true
+    command: ["bash", "-c", 'exec {w}<> <(:); last=; while :; do v=0; for f in /sys/class/leds/*::capslock/brightness; do read -r x 2>/dev/null <"$f" && [[ $x != 0 ]] && v=1; done; [[ $v == "$last" ]] || echo "$v"; last=$v; read -r -t 0.25 -u "$w"; done']
+    stdout: SplitParser {
+      property bool first: true
+      onRead: function(line) {
+        if (!first && root.on("capslock")) root.announce("󰪛", line === "1" ? "Caps Lock on" : "Caps Lock off", -1, 1500)
+        first = false
       }
     }
   }
@@ -402,7 +455,19 @@ Item {
   property var notes: []
   readonly property var note: notes.length ? notes[0] : null
   property string openedNote: ""     // key of the one that was clicked open
-  readonly property bool noteOpen: !!note && openedNote === note.key
+  readonly property bool urgent: !!note && note.urgent && on("urgent")
+  // urgent ones and ones with buttons arrive already open
+  readonly property bool noteOpen: !!note && (openedNote === note.key || note.urgent || note.buttons.length > 0)
+  // no press counts in the first moment, so a click aimed at something else runs nothing
+  Timer { id: noteGuard; interval: 600 }
+  readonly property string noteKey: note ? note.key : ""
+  onNoteKeyChanged: if (note) { noteGuard.restart(); Qt.callLater(function() { if (noteTimer.running) noteTimer.restart() }) }
+  function pressNote(index) {
+    if (!note) return
+    Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandDeed", String(note.key), String(index)])
+    notes = notes.slice(1)
+  }
+  onUrgentChanged: if (urgent && animate) alarm.restart()
   function closeNote(open) {
     if (!note) return
     Quickshell.execDetached(["omarchy-shell", "-q", "notifications", open ? "islandOpen" : "islandClose",
@@ -412,10 +477,14 @@ Item {
   function plain(s, max) {
     return String(s || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max)
   }
-  // opened, it waits half a minute after the pointer leaves
+  // Clicked open, it waits half a minute after the pointer leaves. Urgent or
+  // sticky with no time of its own waits for you.
   Timer {
-    interval: root.noteOpen ? 30000 : root.note ? Math.max(2500, Math.min(9000, root.note.ms || 6000)) : 6000
-    running: root.mode === "notify" && !root.hovered
+    id: noteTimer
+    readonly property var n: root.note
+    interval: !n ? 6000 : root.openedNote === n.key ? 30000 : n.urgent ? n.ms || 12000
+      : n.buttons.length ? Math.max(12000, n.ms) : Math.max(2500, Math.min(9000, n.ms || 6000))
+    running: root.mode === "notify" && !root.hovered && !(n && (n.urgent || n.sticky) && !n.ms && root.openedNote !== n.key)
     onTriggered: root.closeNote(false)
   }
 
@@ -434,6 +503,16 @@ Item {
   Privacy {
     id: privacy
     ignore: ["echo-cancel"].concat(root.widget ? root.widget.setting("ignoreMics", []) : [])
+    property var told: []
+    function tell() {
+      var now = uses
+      var fresh = now.filter(function(u) { return told.indexOf(u.key) < 0 })
+      told = now.map(function(u) { return u.key })
+      if (fresh.length && root.on("privacy") && root.on("micapps")) root.announce(fresh[0].glyph, fresh[0].app.slice(0, 18) + " is using your " + fresh[0].what, -1, 3000)
+    }
+    readonly property var uses: cameraApps.map(function(a) { return { key: "c" + a, app: a, what: "camera", glyph: "󰄀", tint: "#30d158" } })
+      .concat(micApps.map(function(a) { return { key: "m" + a, app: a, what: "mic", glyph: "󰍬", tint: "#ff9f0a" } }))
+    onUsesChanged: tell()
   }
 
   // ---- lyrics ----
@@ -544,6 +623,19 @@ Item {
       if (Array.isArray(saved)) shelf = saved.filter(root.shelfable).slice(0, 6)
     } catch (e) {}
   }
+  // Dragged files can be dropped on the right half to go to the phone instead.
+  property bool overSend: false
+  function send(urls) {
+    var paths = []
+    for (var i = 0; i < urls.length; i++) {
+      var u = String(urls[i]).trim()
+      if (u.indexOf("file://") !== 0) continue
+      try { paths.push(decodeURIComponent(u.slice(7))) } catch (e) {}
+    }
+    if (!paths.length) { announce("󰀪", "Only files can be sent", -1, 3000); return }
+    Quickshell.execDetached(["omarchy-menu-share", "file"].concat(paths))
+    announce("󰄜", paths.length > 1 ? "Sending " + paths.length + " files" : "Sending " + nameOf(urls[0]).slice(0, 26), -1, 3000)
+  }
   function shelfable(url) { return /^(file|https?):\/\//.test(String(url)) }
   function setShelf(list) { shelf = list; shelfFile.setText(JSON.stringify(list)) }
   function hold(urls) {
@@ -566,9 +658,25 @@ Item {
   property double timerLength: 0
   readonly property bool hasTimer: timerEnd > 0
   property var job: null
+  // Commands running in fish terminals, sent here by notify-long.fish. One per
+  // shell; it shows once it has run for a few seconds.
+  property var terms: ({})
+  property var termEnded: ({})   // last finished command per shell, so a late start is ignored
+  readonly property var termList: Object.keys(terms).map(function(k) { return terms[k] })
+  readonly property var term: !on("terminal") ? null : termList.filter(function(t) { return root.now - t.at >= 5000 }).sort(function(a, b) { return a.at - b.at })[0] || null
+  function dropTerm(pid) { var next = Object.assign({}, terms); delete next[pid]; terms = next }
+  // A terminal that was closed never reports the end, so look for its shell.
+  Process {
+    id: termCheck
+    stdout: StdioCollector { onStreamFinished: text.split("\n").filter(function(x) { return x }).forEach(root.dropTerm) }
+  }
+  Timer {
+    interval: 3000; repeat: true; running: root.termList.length > 0
+    onTriggered: { termCheck.command = ["sh", "-c", 'for p; do [ -e "/proc/$p" ] || echo "$p"; done', "sh"].concat(Object.keys(root.terms)); termCheck.running = true }
+  }
   Timer {
     interval: 250; repeat: true
-    running: root.hasTimer || root.recording
+    running: root.hasTimer || root.recording || root.termList.length > 0
     onTriggered: {
       root.now = Date.now()
       if (root.hasTimer && root.now >= root.timerEnd) {
@@ -621,6 +729,40 @@ Item {
       root.job = { title: title.slice(0, 60), progress: progress === "" || isNaN(p) ? -1 : Math.max(0, Math.min(1, p / 100)) }
       return "ok"
     }
+    function termStart(pid: string, seq: string, title: string): string {
+      Islands.list.forEach(function(i) {
+        if (Number(seq) <= (i.termEnded[pid] || 0)) return
+        var next = Object.assign({}, i.terms)
+        i.now = Date.now()
+        next[pid] = { title: title.slice(0, 60), at: i.now }
+        i.terms = next
+      })
+      return "ok"
+    }
+    // status is the exit code; watching is "1" when that terminal has focus.
+    function termEnd(pid: string, seq: string, title: string, status: string, took: string, watching: string): string {
+      var shown = false
+      Islands.list.forEach(function(i) {
+        i.termEnded[pid] = Number(seq)
+        i.dropTerm(pid)
+        if (took === "" || !i.widget || !i.widget.usable || !i.on("terminal")) return
+        var st = Number(status), seen = watching === "1", name = title.slice(0, 28)
+        if (st === 0) i.announce("󰄬", name + " · " + took, -1, seen ? 2500 : 10000, "done")
+        else if (st === 130) i.announce("󰓛", name + " · stopped", -1, 2000)
+        else i.announce("󰅖", name + " · exit " + st, -1, seen ? 4000 : 30000, "fail")
+        shown = true
+      })
+      return shown ? "ok" : "no"
+    }
+    function qr(): string { root.here().toggleQr(); return "ok" }
+    function scan(): string { root.here().startScan(); return "ok" }
+    function unplug(): string { root.here().showUnplug(); return "ok" }
+    // shows the headphone card without connecting anything
+    function headset(): string {
+      var d = Bluetooth.devices.values.find(function(x) { return String(x.icon).indexOf("audio") === 0 })
+      root.here().showHeadset(d || { name: "Headphones", batteryAvailable: true, battery: 0.8 })
+      return "ok"
+    }
     function done(title: string): string {
       root.job = null
       root.announce("󰄬", title.slice(0, 60), -1, 4000, "done")
@@ -652,8 +794,22 @@ Item {
     function armedRow(): string { var t = root.searcher(); return t ? t.armed : "" }
     function go(level: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(""); t.level = level; return t.names() }
     function type(text: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(text); return t.names() }
+    // a page by name: clipboard, emoji, audio, bluetooth or wifi. Again closes it.
+    function open(page: string): string {
+      if (!panels.title("@" + page)) return "clipboard, emoji, audio, bluetooth or wifi"
+      var shown = root.searcher()
+      if (shown && shown.level === "@" + page) { shown.searching = false; return "ok" }
+      var t = shown || root.here()
+      if (!t.widget || !t.widget.searchable) return "no"
+      t.openSearch()
+      t.level = "@" + page
+      t.direct = true
+      return "ok"
+    }
     // what a click on the notification does
     function expand(): string { var t = Islands.list.find(function(i) { return !!i.note }); if (!t) return "none"; t.openedNote = t.note.key; return "ok" }
+    // what a press on one of its buttons does, counted as the card counts them
+    function press(index: string): string { var t = Islands.list.find(function(i) { return !!i.note }); if (!t) return "none"; t.pressNote(Number(index)); return "ok" }
     function peek(open: string): string { root.forced = open === "true"; return "ok" }
     function hold(url: string): string { root.hold([url]); return "ok" }
     function unhold(url: string): string { root.setShelf(root.shelf.filter(function(u) { return u !== url })); return "ok" }
@@ -688,13 +844,24 @@ Item {
           return "ok"
         }
         var n = { key: String(p.key), app: root.plain(p.app, 40), title: root.plain(p.title, 80),
-                  body: root.plain(p.body, 200), full: String(p.body || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").trim().slice(0, 4000), image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
+                  body: root.plain(p.body, 200), full: String(p.body || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").trim().slice(0, 4000), urgent: p.urgent === true, sticky: p.sticky === true,
+                  buttons: Array.isArray(p.buttons) ? p.buttons.slice(0, 6).map(function(b) { return root.plain(b, 40) }) : [],
+                  image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
         root.dropNote(n.key, t)
         var rest = t.notes.filter(function(x) { return x.key !== n.key })
-        if (rest.length === t.notes.length && rest.length >= 8)
-          Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", rest[0].key, ""])
-        t.notes = rest.length === t.notes.length ? rest.concat([n]).slice(-8)
-          : t.notes.map(function(x) { return x.key === n.key ? n : x })
+        if (rest.length !== t.notes.length) t.notes = t.notes.map(function(x) { return x.key === n.key ? n : x })
+        else {
+          if (rest.length >= 8) {
+            // make room by losing the oldest that is not urgent
+            var old = Math.max(0, rest.findIndex(function(x) { return !x.urgent }))
+            Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", rest[old].key, ""])
+            rest.splice(old, 1)
+          }
+          // urgent ones go ahead of everything that is not
+          var at = n.urgent ? rest.filter(function(x) { return x.urgent }).length : rest.length
+          rest.splice(at, 0, n)
+          t.notes = rest
+        }
       } catch (e) { return "bad" }
       return "ok"
     }
@@ -725,16 +892,21 @@ Item {
     if (recording && on("recording")) list.push("record")
     if (hasTimer) list.push("timer")
     if (job) list.push("job")
+    if (term) list.push("term")
     if (download) list.push("download")
     if (claudeTop && !claudeNeeds) list.push("claude")
     if (hasMedia) list.push("media")
     // Music keeps the pill; the others fit a bubble better.
-    if (list.length > 1 && hasMedia && !claudeNeeds) { list.splice(list.indexOf("media"), 1); list.unshift("media") }
+    if (list.length > 1 && hasMedia && !claudeNeeds && list.indexOf("record") < 0) { list.splice(list.indexOf("media"), 1); list.unshift("media") }
     return list
   }
+  // While recording, hovering shows a small bar with Stop instead of the whole card.
+  property bool more: false
+  onHoveredChanged: if (!hovered) more = false
+  readonly property bool recordControls: on("stopbutton") && primary === "record" && !more && !forced && !dropping && !draggingOut
   readonly property string primary: live.length ? live[0] : "idle"
   readonly property string secondary: live.length > 1 ? live[1] : ""
-  readonly property string mode: searching ? "search" : settingsOpen ? "settings" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : card ? "drive" : note ? "notify" : open ? "expanded" : flash ? "flash" : primary
+  readonly property string mode: searching ? "search" : settingsOpen ? "settings" : urgent ? "notify" : dropping || draggingOut ? "expanded" : shotShown ? "shot" : warnAt ? "battery" : qr.shown ? "qr" : scanner.shown ? "scan" : card ? "drive" : note ? "notify" : open ? (recordControls ? "recordctl" : "expanded") : flash ? "flash" : primary
 
   readonly property int small: barHeight - 2
   // where the row of toggles starts, then the row, then a running timer
@@ -744,32 +916,38 @@ Item {
   onOpenChanged: if (!open) hint = ""
   readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
   readonly property int driveHeight: Math.min(2, driveList.length) * 34
+  readonly property var useList: on("privacy") && on("micapps") ? privacy.uses.slice(0, 3) : []
+  readonly property int useHeight: useList.length ? useList.length * 22 + 6 : 0
   readonly property int shelfHeight: on("shelf") && (shelf.length || dropping) ? 78 : 0
   readonly property var size: {
     switch (mode) {
-    case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
+    case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + useHeight + shelfHeight)
     case "search": return Qt.size(440, 56 + (results.length ? Math.min(9, results.length) * 40 + 8 : 48))
-    case "settings": return Qt.size(420, 340)
+    case "settings": return Qt.size(600, 370)
     case "battery": return Qt.size(380, 92)
     case "drive": return Qt.size(400, 92)
     case "download": return Qt.size(270, small)
-    case "shot": return Qt.size(400, 96)
-    case "notify": return noteOpen ? Qt.size(440, noteWords.y + Math.min(240, noteText.implicitHeight) + 56) : Qt.size(400, 72)
+    case "shot": return Qt.size(on("shotextras") ? 516 : 400, 96)
+    case "qr": return Qt.size(280, 310)
+    case "scan": return Qt.size(420, 136)
+    case "notify": return noteOpen ? Qt.size(440, noteWords.y + Math.min(240, noteText.implicitHeight) + noteButtons.height + 26) : Qt.size(400, 72)
     case "claude": return Qt.size(220, small)
-    case "flash": return Qt.size(flash.title ? 300 : 240, small)
+    case "flash": return flash.kind === "headset" ? Qt.size(320, 72) : Qt.size(flash.title ? 300 : 240, small)
     case "media": return Qt.size(singing ? 420 : 230, small)
     case "record": return Qt.size(130, small)
+    case "recordctl": return Qt.size(250, 46)
     case "timer": return Qt.size(130, small)
     case "job": return Qt.size(250, small)
+    case "term": return Qt.size(280, small)
     default: return Qt.size(90, small)
     }
   }
-  readonly property bool bubbled: secondary !== "" && !settingsOpen && !warnAt && !card && !shotShown && !searching && !open && !flash && !note
+  readonly property bool bubbled: secondary !== "" && !settingsOpen && !warnAt && !qr.shown && !scanner.shown && !card && !shotShown && !searching && !open && !flash && !note
   // Room kept in the bar: the compact shape, mirrored for the bubble so the pill
   // stays in the middle. Opening the island never pushes the bar around.
   readonly property int reservedWidth: {
     var w = flash ? (flash.title ? 300 : 240)
-      : primary === "media" ? (singing ? 420 : 230) : primary === "claude" ? 220 : primary === "download" ? 270 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
+      : primary === "media" ? (singing ? 420 : 230) : primary === "claude" ? 220 : primary === "download" ? 270 : primary === "job" ? 250 : primary === "term" ? 280 : primary === "idle" ? 90 : 130
     return w + (secondary !== "" ? 2 * (small + 8) : 0) + (on("privacy") && (privacy.mic || privacy.camera) ? 40 : 12)
   }
 
@@ -859,10 +1037,17 @@ Item {
     DropArea {
       anchors.fill: parent
       onEntered: function(drag) { if (drag.hasUrls && root.on("shelf")) { drag.accept(Qt.CopyAction); root.dropping = true } }
-      onExited: root.dropping = false
+      onPositionChanged: function(drag) {
+        var top = pill.y + root.baseHeight + root.claudeHeight + root.driveHeight + root.useHeight
+        root.overSend = root.on("phone") && root.shelfHeight > 0 && drag.y >= top && drag.x > width / 2
+      }
+      onExited: { root.dropping = false; root.overSend = false }
       onDropped: function(drop) {
-        if (drop.hasUrls) { root.hold(drop.urls); drop.accept(Qt.CopyAction) }
+        var sending = root.overSend
+        root.overSend = false
         root.dropping = false
+        if (drop.hasUrls) { if (sending) root.send(drop.urls); else root.hold(drop.urls); drop.accept(Qt.CopyAction) }
+        if (sending) { root.hovered = false; return }
         openDelay.stop(); root.hovered = true; closeDelay.restart()
       }
     }
@@ -895,6 +1080,41 @@ Item {
       PathQuad { x: neck.bx; y: neck.cy - neck.edge; controlX: (neck.ax + neck.bx) / 2; controlY: neck.cy - neck.pinch }
       PathLine { x: neck.bx; y: neck.cy + neck.edge }
       PathQuad { x: neck.ax; y: neck.cy + neck.edge; controlX: (neck.ax + neck.bx) / 2; controlY: neck.cy + neck.pinch }
+    }
+  }
+
+  // Urgent: rings break off the island three times, it shakes, and then its
+  // edge breathes red until you deal with it.
+  property real beat: 0
+  property real throb: 1
+  ParallelAnimation {
+    id: alarm
+    SequentialAnimation {
+      loops: 3
+      NumberAnimation { target: root; property: "beat"; from: 0; to: 1; duration: Style.duration(650); easing.type: Easing.OutCubic }
+    }
+    ScriptAction { script: shaker.restart() }
+    onStopped: root.beat = 0
+  }
+  SequentialAnimation {
+    running: root.mode === "notify" && root.urgent && root.animate; loops: Animation.Infinite
+    onRunningChanged: if (!running) root.throb = 1
+    NumberAnimation { target: root; property: "throb"; to: 0.3; duration: 700; easing.type: Easing.InOutSine }
+    NumberAnimation { target: root; property: "throb"; to: 1; duration: 700; easing.type: Easing.InOutSine }
+  }
+  Repeater {
+    model: 2
+    Rectangle {
+      required property int index
+      readonly property real spread: Math.max(0, Math.min(1, root.beat * 1.35 - index * 0.35))
+      visible: root.mode === "notify" && root.urgent && spread > 0 && spread < 1
+      x: pill.x - 22 * spread; y: pill.y - 22 * spread
+      width: pill.width + 44 * spread; height: pill.height + 44 * spread
+      radius: pill.radius + 22 * spread
+      color: "transparent"
+      border.color: "#ff453a"
+      border.width: 3 * (1 - spread) + 1
+      opacity: 1 - spread
     }
   }
 
@@ -964,8 +1184,9 @@ Item {
     bottomRightRadius: bottomLeftRadius
     color: root.fill
     clip: true
-    border.width: root.searching && root.armed ? 2 : 1
-    border.color: root.searching && root.armed ? "#ff453a" : root.edge
+    readonly property bool alarmed: root.mode === "notify" && root.urgent
+    border.width: alarmed || root.searching && root.armed ? 2 : 1
+    border.color: alarmed ? Qt.rgba(1, 0.27, 0.23, root.throb) : root.searching && root.armed ? "#ff453a" : root.edge
     HoverHandler { id: pillHover; margin: 2 }
     // Clicks on blank space stay here instead of reaching what closes the panel.
     MouseArea { anchors.fill: parent; enabled: root.searching || root.settingsOpen }
@@ -996,14 +1217,23 @@ Item {
     }
 
     Layer {
+      active: root.mode === "flash" && !!root.flash && root.flash.kind === "headset"
+      Headset {
+        anchors.fill: parent
+        running: root.mode === "flash" && !!root.flash && root.flash.kind === "headset"
+        device: root.flash && root.flash.kind === "headset" ? root.flash.device : null
+      }
+    }
+
+    Layer {
       id: flashLayer
-      active: root.mode === "flash"
+      active: root.mode === "flash" && !(root.flash && root.flash.kind === "headset")
       readonly property string kind: root.flash ? root.flash.kind : ""
       Liquid {
         anchors.fill: parent; anchors.margins: 2; radius: height / 2
-        visible: flashLayer.kind === "charge"
-        running: root.mode === "flash" && flashLayer.kind === "charge"
-        tint: "#30d158"
+        visible: flashLayer.kind === "charge" || flashLayer.kind === "unplug"
+        running: root.mode === "flash" && visible
+        tint: flashLayer.kind === "unplug" && root.charge <= 20 ? "#ff453a" : flashLayer.kind === "unplug" && root.charge <= 40 ? "#ff9f0a" : "#30d158"
         level: root.flash ? Math.max(0, root.flash.value) : 0
       }
       Check { x: 10; anchors.verticalCenter: parent.verticalCenter; visible: flashLayer.kind === "done"; running: root.mode === "flash" && flashLayer.kind === "done" }
@@ -1017,14 +1247,14 @@ Item {
       }
       MoveIcon {
         x: 10; anchors.verticalCenter: parent.verticalCenter; width: 18; font.pixelSize: 14
-        visible: flashLayer.kind === "" || flashLayer.kind === "charge"
+        visible: flashLayer.kind === "" || flashLayer.kind === "charge" || flashLayer.kind === "unplug" || flashLayer.kind === "fail"
         text: root.flash ? root.flash.icon : ""
-        color: flashLayer.kind === "charge" ? "#ffffff" : root.accent
+        color: flashLayer.kind === "charge" || flashLayer.kind === "unplug" ? "#ffffff" : flashLayer.kind === "fail" ? "#ff453a" : root.accent
         motion: {
           var f = root.flash
           if (!f) return "pop"
           if (flashLayer.kind === "charge" || f.icon === "󰁹") return "drop"
-          if (f.icon === "󰖁" || f.icon === "󰂲") return "shake"
+          if (f.icon === "󰖁" || f.icon === "󰂲" || f.kind === "fail") return "shake"
           if (String(f.key || "").indexOf("brightness") >= 0) return "flare"
           if (String(f.key || "").indexOf("volume") >= 0 || f.icon === "󰖀" || f.icon === "󰕾") return "recoil"
           return "pop"
@@ -1037,8 +1267,15 @@ Item {
         visible: text !== ""
         text: root.flash ? root.flash.title : ""
       }
+      // charging and unplugging say the number; the liquid already shows the level
+      PlainText {
+        readonly property bool power: flashLayer.kind === "charge" || flashLayer.kind === "unplug"
+        visible: power
+        anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+        text: root.charge + "%"
+      }
       Meter {
-        visible: !!root.flash && root.flash.value >= 0
+        visible: !!root.flash && root.flash.value >= 0 && flashLayer.kind !== "charge" && flashLayer.kind !== "unplug"
         anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
         width: root.flash && root.flash.title ? 70 : parent.width - 56
         value: root.flash ? root.flash.value : 0
@@ -1056,6 +1293,24 @@ Item {
       Ripple { x: 14; anchors.verticalCenter: parent.verticalCenter; size: 9; tint: "#ff453a"; running: root.mode === "record" }
       Rectangle { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 9; height: 9; radius: 4.5; color: "#ff453a" }
       PlainText { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: "#ff453a"; text: root.clock(root.now - root.recordStart) }
+    }
+
+    Layer {
+      active: root.mode === "recordctl"
+      MouseArea { anchors.fill: parent; onClicked: root.more = true }
+      Rectangle { x: 16; anchors.verticalCenter: parent.verticalCenter; width: 10; height: 10; radius: 5; color: "#ff453a" }
+      PlainText { x: 36; anchors.verticalCenter: parent.verticalCenter; color: "#ff453a"; text: root.clock(root.now - root.recordStart) }
+      PlainText { x: 92; anchors.verticalCenter: parent.verticalCenter; color: root.dim; font.pixelSize: 10; text: "more" }
+      Rectangle {
+        anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+        width: 92; height: 30; radius: 15; color: halt.containsMouse ? "#ff6961" : "#ff453a"
+        scale: halt.pressed ? 0.92 : 1
+        PlainText { anchors.centerIn: parent; font.bold: true; text: "󰓛  Stop" }
+        MouseArea {
+          id: halt; anchors.fill: parent; hoverEnabled: true
+          onClicked: Quickshell.execDetached(["omarchy-capture-screenrecording", "--stop-recording"])
+        }
+      }
     }
 
     Layer {
@@ -1095,6 +1350,21 @@ Item {
         visible: !!root.job && root.job.progress >= 0
         text: root.job ? Math.round(root.job.progress * 100) + "%" : ""
       }
+    }
+
+    Layer {
+      active: root.mode === "term"
+      // a ring going round while the command runs
+      Rectangle {
+        x: 12; anchors.verticalCenter: parent.verticalCenter
+        width: 13; height: 13; radius: 6.5; color: "transparent"; border.width: 2; border.color: "#33ffffff"
+        Rectangle {
+          width: 5; height: 5; radius: 2.5; color: root.accent; x: 4; y: -1.5
+          transform: Rotation { origin.x: 2.5; origin.y: 8; RotationAnimation on angle { running: root.mode === "term" && root.animate; from: 0; to: 360; duration: 1100; loops: Animation.Infinite } }
+        }
+      }
+      PlainText { x: 34; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 34 - termClock.width - 24; elide: Text.ElideRight; text: root.term ? root.term.title : "" }
+      PlainText { id: termClock; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; color: root.accent; text: root.term ? root.clock(root.now - root.term.at) : "" }
     }
 
     Layer {
@@ -1388,8 +1658,46 @@ Item {
     }
 
     Layer {
+      active: root.mode === "scan"
+      PlainText { x: 22; y: 14; font.bold: true; text: scanner.secret ? "󰐲  Sign-in setup code" : scanner.link ? "󰐲  Link found" : "󰐲  QR code" }
+      PlainText {
+        x: 22; y: 38; width: parent.width - 44; color: root.dim
+        wrapMode: Text.WrapAnywhere; maximumLineCount: 3; elide: Text.ElideRight
+        text: scanner.secret ? "Hidden because it holds a secret. Copy it if you need it." : scanner.result
+      }
+      Row {
+        anchors.right: parent.right; anchors.rightMargin: 16; anchors.bottom: parent.bottom; anchors.bottomMargin: 12; spacing: 8
+        Repeater {
+          model: scanner.link ? ["Dismiss", "Copy", "Open"] : ["Dismiss", "Copy"]
+          Rectangle {
+            id: choice
+            required property string modelData
+            width: 84; height: 28; radius: 14
+            color: modelData === "Open" ? root.accent : press.containsMouse ? "#3a3a3c" : "#1c1c1e"
+            PlainText { anchors.centerIn: parent; text: choice.modelData; color: choice.modelData === "Open" ? "#000000" : "#ffffff" }
+            MouseArea {
+              id: press; anchors.fill: parent; hoverEnabled: true
+              onClicked: if (choice.modelData === "Open") scanner.open(); else if (choice.modelData === "Copy") scanner.copy(); else scanner.close()
+            }
+          }
+        }
+      }
+    }
+
+    Layer {
+      active: root.mode === "qr"
+      MouseArea { anchors.fill: parent; onClicked: qr.close() }
+      Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter; y: 18; width: 244; height: 244; radius: 14; color: "#ffffff"
+        Image { anchors.fill: parent; anchors.margins: 6; source: qr.source; cache: false; smooth: false; fillMode: Image.PreserveAspectFit }
+      }
+      PlainText { x: 18; y: 272; width: parent.width - 36; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: qr.label }
+      PlainText { x: 18; y: 290; width: parent.width - 36; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 9; color: root.dim; text: "Scan it, then click to close" }
+    }
+
+    Layer {
       active: root.mode === "shot"
-      ShotCard { id: shot; anchors.fill: parent; onFinished: root.shotShown = false }
+      ShotCard { id: shot; anchors.fill: parent; extras: root.on("shotextras"); onFinished: root.shotShown = false; onSaid: function(icon, text) { root.announce(icon, text, -1, 2600) } }
     }
 
     Layer {
@@ -1406,7 +1714,7 @@ Item {
       ClippingRectangle {
         x: 16; y: 16; width: 40; height: 40; radius: 11; color: "#2c2c2e"
         Bell {
-          anchors.centerIn: parent; font.pixelSize: 20; color: root.accent
+          anchors.centerIn: parent; font.pixelSize: 20; color: root.urgent ? "#ff453a" : root.accent
           text: root.note && root.note.glyph ? root.note.glyph : "󰂚"
           running: root.mode === "notify"; trigger: root.note
         }
@@ -1426,21 +1734,37 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         PlainText { id: noteText; width: noteWords.width; wrapMode: Text.Wrap; text: root.note ? root.note.full || root.note.body || root.note.app : "" }
       }
-      Row {
+      Flow {
+        id: noteButtons
         visible: root.noteOpen
-        anchors.right: parent.right; anchors.rightMargin: 14
+        x: 14; width: parent.width - 28
         anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+        layoutDirection: Qt.RightToLeft
         spacing: 8
         Repeater {
-          model: ["Dismiss", "Open"]
+          // right to left: Open sits at the end, the sender's own in order before it
+          model: [{ label: "Open", at: -1 }].concat((root.note ? root.note.buttons : []).map(function(b, i) { return { label: b, at: i } }).reverse(),
+            [{ label: "Dismiss", at: -2 }])
           Rectangle {
-            required property string modelData
-            width: 96; height: 30; radius: 15
-            color: modelData === "Open" ? root.accent : "#1c1c1e"
-            opacity: choose.containsMouse ? 0.85 : 1
+            id: key
+            required property var modelData
+            readonly property bool main: modelData.at === -1
+            width: Math.min(200, Math.max(96, caption.implicitWidth + 28)); height: 30; radius: 15
+            color: main ? (root.urgent ? "#ff453a" : root.accent) : "#1c1c1e"
+            border.width: modelData.at >= 0 ? 1 : 0
+            border.color: root.urgent ? "#ff453a" : root.accent
+            opacity: noteGuard.running ? 0.45 : choose.containsMouse ? 0.85 : 1
             scale: choose.pressed ? 0.95 : 1
-            PlainText { anchors.centerIn: parent; text: parent.modelData; font.pixelSize: Style.font.bodySmall }
-            MouseArea { id: choose; anchors.fill: parent; hoverEnabled: true; onClicked: root.closeNote(parent.modelData === "Open") }
+            PlainText { id: caption; anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 20); text: key.modelData.label; font.pixelSize: Style.font.bodySmall }
+            MouseArea {
+              id: choose
+              anchors.fill: parent; hoverEnabled: true
+              onClicked: {
+                if (noteGuard.running) return
+                if (key.modelData.at >= 0) root.pressNote(key.modelData.at)
+                else root.closeNote(key.main)
+              }
+            }
           }
         }
       }
@@ -1478,15 +1802,44 @@ Item {
           }
         }
       }
+      Column {
+        x: 22; y: root.baseHeight + root.claudeHeight + root.driveHeight; width: parent.width - 44
+        Repeater {
+          model: root.useList
+          Item {
+            required property var modelData
+            width: parent.width; height: 22
+            Rectangle { x: 3; anchors.verticalCenter: parent.verticalCenter; width: 7; height: 7; radius: 3.5; color: parent.modelData.tint }
+            PlainText { x: 22; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 100; elide: Text.ElideRight; text: parent.modelData.app }
+            PlainText { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; color: root.dim; text: parent.modelData.what }
+          }
+        }
+      }
       Rectangle {
         visible: root.shelfHeight > 0
-        x: 12; y: root.baseHeight + root.claudeHeight + root.driveHeight; width: parent.width - 24; height: 68
+        x: 12; y: root.baseHeight + root.claudeHeight + root.driveHeight + root.useHeight; width: parent.width - 24; height: 68
         radius: 16
         color: root.dropping ? "#2c2c2e" : "#141416"
         border.width: 1
         border.color: root.dropping ? root.accent : "#2c2c2e"
-        PlainText { anchors.centerIn: parent; visible: root.shelf.length === 0; color: root.dim; text: "Drop to hold" }
+        PlainText { anchors.centerIn: parent; visible: root.shelf.length === 0 && !root.dropping; color: root.dim; text: "Drop to hold" }
         Row {
+          anchors.fill: parent; anchors.margins: 4; spacing: 4
+          visible: root.dropping
+          Repeater {
+            model: [{ name: "󰉋  Hold", send: false }].concat(root.on("phone") ? [{ name: "󰄜  Send to phone", send: true }] : [])
+            Rectangle {
+              required property var modelData
+              readonly property bool aimed: root.overSend === modelData.send
+              width: root.on("phone") ? (parent.width - 4) / 2 : parent.width; height: parent.height; radius: 13
+              color: aimed ? "#3a3a3c" : "transparent"
+              border.width: 1; border.color: aimed ? root.accent : "#3a3a3c"
+              PlainText { anchors.centerIn: parent; text: parent.modelData.name; color: parent.aimed ? "#ffffff" : root.dim }
+            }
+          }
+        }
+        Row {
+          visible: !root.dropping
           x: 8; y: 6; spacing: 3
           Repeater {
             model: root.shelf.slice(0, 6)
@@ -1644,7 +1997,7 @@ Item {
       anchors.centerIn: parent
       opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1))
       visible: root.secondary !== "claude" && root.secondary !== "timer" && root.secondary !== "download"
-      text: root.secondary === "record" ? "󰑊" : root.secondary === "timer" ? "󰔛" : root.secondary === "job" ? "󰒓" : "󰎇"
+      text: root.secondary === "record" ? "󰑊" : root.secondary === "timer" ? "󰔛" : root.secondary === "job" ? "󰒓" : root.secondary === "term" ? "󰆍" : "󰎇"
       color: root.secondary === "claude" ? "#d97757" : root.secondary === "record" ? "#ff453a" : root.secondary === "timer" ? "#ff9f0a" : root.accent
     }
   }

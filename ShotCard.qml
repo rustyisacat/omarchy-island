@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Widgets
 import qs.Commons
 
@@ -10,7 +11,17 @@ Item {
   property string url: ""
   property var editArgv: []
   property bool dragging: false
+  property bool extras: true     // Copy text and To phone
   signal finished()
+  signal said(string icon, string text)
+
+  // Reads the words in the picture onto the clipboard, on this machine.
+  Process {
+    id: reader
+    command: ["bash", "-c", 't=$(tesseract "$1" - -l eng 2>/dev/null); [[ -n ${t//[[:space:]]/} ]] || exit 4; printf %s "$t" | wl-copy >/dev/null 2>&1; wc -w <<<"$t"', "bash", root.path]
+    stdout: StdioCollector { id: words }
+    onExited: function(code) { if (code === 0) root.said("󰅌", "Copied " + words.text.trim() + " words"); else root.said("󰀪", "No text in that picture") }
+  }
 
   // 0 to 1 as the shot lands: drives the light and the staggered controls.
   property real reveal: 1
@@ -107,9 +118,9 @@ Item {
     opacity: root.step(0)
   }
   Row {
-    x: 144; y: 46; spacing: 8
+    x: 144; y: 46; spacing: 6
     Repeater {
-      model: ["Copy", "Edit", "Delete"]
+      model: ["Copy", "Copy text", "To phone", "Edit", "Delete"]
       Rectangle {
         id: button
         required property string modelData
@@ -117,18 +128,20 @@ Item {
         // Only the look slides in: the button takes clicks from the start.
         opacity: root.step(index + 1)
         transform: Translate { y: 12 * (1 - root.step(button.index + 1)) }
-        width: 68; height: 28; radius: 14
-        visible: modelData !== "Edit" || root.editArgv.length > 0
+        width: label.implicitWidth + 20; height: 28; radius: 14
+        visible: modelData === "Edit" ? root.editArgv.length > 0 : root.extras || (modelData !== "Copy text" && modelData !== "To phone")
         color: area.containsMouse ? "#3a3a3c" : "#1c1c1e"
         scale: area.pressed ? 0.9 : 1
         Behavior on scale { NumberAnimation { duration: Style.duration(90) } }
-        PlainText { anchors.centerIn: parent; text: button.modelData; color: button.modelData === "Delete" ? "#ff453a" : "#ffffff" }
+        PlainText { id: label; anchors.centerIn: parent; text: button.modelData; color: button.modelData === "Delete" ? "#ff453a" : "#ffffff" }
         MouseArea {
           id: area
           anchors.fill: parent
           hoverEnabled: true
           onClicked: {
             if (button.modelData === "Copy") Quickshell.execDetached(["sh", "-c", 'wl-copy -t image/png < "$1"', "sh", root.path])
+            else if (button.modelData === "Copy text") reader.running = true
+            else if (button.modelData === "To phone") Quickshell.execDetached(["omarchy-menu-share", "file", root.path])
             else if (button.modelData === "Edit") Quickshell.execDetached(root.editArgv)
             else Quickshell.execDetached(["gio", "trash", "--", root.path])
             root.finished()

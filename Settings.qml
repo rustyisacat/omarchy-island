@@ -15,7 +15,11 @@ Item {
     ["media", "Music"], ["lyrics", "Lyrics"], ["popups", "Volume popups"], ["notifications", "Notifications"],
     ["screenshots", "Screenshots"], ["shelf", "Drop shelf"], ["search", "Search"], ["claude", "Claude status"],
     ["recording", "Recording"], ["charging", "Charging"], ["battery", "Low battery"], ["bluetooth", "Bluetooth"],
-    ["privacy", "Mic & camera dots"], ["drives", "USB drives"], ["downloads", "Downloads"]
+    ["privacy", "Mic & camera dots"], ["drives", "USB drives"], ["downloads", "Downloads"],
+    ["micapps", "Mic & camera names"], ["terminal", "Terminal commands"], ["urgent", "Urgent alarm"],
+    ["headset", "Headphone card"], ["capslock", "Caps Lock"], ["unplug", "Unplug drain"],
+    ["qr", "QR share & scan"], ["phone", "Drop to phone"], ["shotextras", "Screenshot extras"],
+    ["stopbutton", "Record stop button"], ["sudo", "Sudo button"]
   ]
 
   PlainText { x: 22; y: 14; font.bold: true; font.pixelSize: Style.font.subtitle; text: "Island settings" }
@@ -28,14 +32,14 @@ Item {
   }
 
   Grid {
-    x: 16; y: 48; columns: 2; columnSpacing: 8; rowSpacing: 2
+    x: 16; y: 46; columns: 3; columnSpacing: 8; rowSpacing: 2
     Repeater {
       model: root.features
       Item {
         id: row
         required property var modelData
         readonly property bool on: root.disabled.indexOf(modelData[0]) < 0
-        width: 190; height: 28
+        width: 184; height: 27
         PlainText { x: 6; anchors.verticalCenter: parent.verticalCenter; width: 140; text: row.modelData[1]; color: row.on ? "#ffffff" : "#8e8e93" }
         Rectangle {
           anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
@@ -56,7 +60,7 @@ Item {
 
   Row {
     anchors.horizontalCenter: parent.horizontalCenter
-    y: 296; spacing: 8
+    y: 328; spacing: 8
     Repeater {
       model: [["black", "Black"], ["glass", "Glass"], ["theme", "Theme"]]
       Rectangle {

@@ -1,5 +1,5 @@
---- a/Service.qml	2026-12-23 22:13:06.799824502 -0500
-+++ b/Service.qml	2026-12-23 22:13:06.802235263 -0500
+--- a/Service.qml
++++ b/Service.qml
 @@ -164,7 +164,17 @@
  
    // Critical waits for you. Everything else gets at least its urgency's
@@ -48,15 +48,14 @@
      // Only a new card waits while the deck is held; an update changes a card in place.
      if (service.holding() && service.rowIndexFor(key) < 0) {
        var pending = liveKeys[key]
-@@ -692,6 +709,65 @@
+@@ -692,6 +709,63 @@
      service.showRow(row)
    }
  
 +  // ------------------------------------------------------------- island
 +  //
-+  // Plain notifications drop out of the island. Anything urgent, sticky, with
-+  // buttons or a code keeps Omarchy's own card, and so does everything when the
-+  // island does not answer.
++  // Notifications drop out of the island, urgent ones and ones with buttons
++  // included. When the island does not answer, Omarchy's own card shows.
 +  // Omarchy's saved-screenshot notice becomes the island's own card.
 +  function screenshotOf(row) {
 +    if (row.app !== "omasnap") return null
@@ -70,12 +69,8 @@
 +
 +  function islandTakes(row, notification) {
 +    if (screenshotOf(row)) return true
-+    if (row.urgency === 2 || row.sticky || row.codes || row.execActions || row.execArgv) return false
-+    if (rowIndexFor(row.key) >= 0) return false
-+    var actions = notification.actions || []
-+    for (var i = 0; i < actions.length; i++)
-+      if (String(actions[i].identifier) !== "default") return false
-+    return true
++    // urgent ones and ones with buttons too; one already on a card stays there
++    return rowIndexFor(row.key) < 0
 +  }
 +
 +  function sendToIsland(row) {
@@ -88,6 +83,9 @@
 +    islandSender.createObject(service, { row: row, environment: ({ ISLAND_NOTE: JSON.stringify({
 +      key: row.key, app: row.app, title: row.summary, body: row.body,
 +      glyph: row.glyph || "", image: image, ms: row.duration,
++      urgent: row.urgency === 2, sticky: !!row.sticky,
++      buttons: Delivery.deeds(row, senderActions(refs[row.key])).map(function(d) {
++        return d.kind === "code" ? "Copy " + d.value : d.label }),
 +      shot: shot ? shot.path : "", edit: shot ? shot.edit : [] }) }), command: ["sh", "-c",
 +      'f=$(mktemp "$XDG_RUNTIME_DIR/island-note.XXXXXX") || exit 1; printf %s "$ISLAND_NOTE" > "$f"; omarchy-shell island notifyFile "$f"; rm -f "$f"'] })
 +  }
@@ -114,7 +112,7 @@
    function watchNotification(notification, key) {
      var reservation = liveKeys[key]
      notification.closed.connect(function() {
-@@ -1023,7 +1099,8 @@
+@@ -1023,7 +1097,8 @@
          try { ref.actions[i].invoke() } catch (e) { return false }
          // Copied: the row goes with its card, before the sender answers.
          var at = rowIndexFor(key)
@@ -124,7 +122,7 @@
          raiseFor = { pid: Number(row.senderPid || 0), source: String(row.source || ""), app: String(row.app || "") }
          raiseUntil = Date.now() + 3000
          return true
-@@ -1559,6 +1636,17 @@
+@@ -1559,6 +1634,33 @@
  
      function ping(): string { return "ok" }
  
@@ -133,8 +131,24 @@
 +      return "ok"
 +    }
 +
++    // a button on the island: the same list, in the same order, as the card's
++    function islandDeed(key: string, index: string): string {
++      var live = service.liveKeys[key]
++      if (!live || !live.row) return "none"
++      var deed = Delivery.deeds(live.row, service.senderActions(service.refs[key]))[Number(index)]
++      if (!deed) return "none"
++      if (deed.kind === "code") service.copySecret(deed.value)
++      else if (deed.kind === "exec") Util.execArgv(Security.parseExecActions(live.row.execActions)[Number(deed.value)].argv)
++      else service.invokeSenderAction(key, String(deed.value))
++      service.finishClose(key, "activated")
++      return "ok"
++    }
++
 +    function islandOpen(key: string, app: string): string {
-+      if (!service.invokeSenderAction(key, "default") && app) Util.execArgv(["omarchy-hyprland-focus-app", app])
++      var row = service.liveKeys[key] && service.liveKeys[key].row
++      var argv = Security.parseExecArgv(row ? row.execArgv : "")
++      if (argv) Util.execArgv(argv)
++      else if (!service.invokeSenderAction(key, "default") && app) Util.execArgv(["omarchy-hyprland-focus-app", app])
 +      service.finishClose(key, "activated")
 +      return "ok"
 +    }

@@ -20,13 +20,14 @@ Item {
   property bool remoteOn: false
 
   property bool sudo: false
+  property bool sudoButton: true   // off: only the warning while it is on
   property bool autologin: false
   property int reminders: 0
   readonly property bool warning: sudo || autologin || remoteOn
 
   readonly property var list: {
     var out = []
-    if (sudo) out.push({ id: "sudo", icon: "󰟵", name: "Passwordless sudo is on. Click to turn off", on: true, warn: true })
+    if (sudo || sudoButton) out.push({ id: "sudo", icon: "󰟵", name: sudo ? "Passwordless sudo is on. Click to turn off" : "Passwordless sudo", on: sudo, warn: sudo })
     if (autologin) out.push({ id: "login", icon: "󰌿", name: "Passwordless login is on. Click to turn off", on: true, warn: true })
     if (remoteOn) out.push({ id: "remote", icon: "󰢹", name: "Someone is connected remotely", on: true, warn: true })
     out.push({ id: "dnd", icon: "󰂛", name: "Do Not Disturb", on: dnd })
@@ -53,7 +54,8 @@ Item {
       else chooseRecording()
     }
     else if (id === "reminder") Quickshell.execDetached(["omarchy-reminder", reminders > 0 ? "show" : "-i"])
-    else if (id === "sudo") Quickshell.execDetached(["omarchy-sudo-passwordless", "--disable"])
+    // Turning it on goes through Omarchy's own terminal prompt: duration, confirm, password.
+    else if (id === "sudo") Quickshell.execDetached(sudo ? ["omarchy-sudo-passwordless", "--disable"] : ["omarchy-launch-floating-terminal-with-presentation", "omarchy-sudo-passwordless"])
     else if (id === "login") Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", "omarchy-setup-security-passwordless-login --disable"])
   }
 

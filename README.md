@@ -12,30 +12,38 @@ splits like liquid, and follows your theme's accent colour.
 
 ## What it does
 
-- Music with controls, timers, screen recording, volume, brightness, charging, Bluetooth
+- Music with controls, timers, screen recording, volume, brightness, Caps Lock
+- Plugging in pours liquid into the island; unplugging drains it again
+- Headphones arrive on their own card with a battery ring
+- While recording, hover for a Stop button
 - Time-synced lyrics for Spotify, looked up on lrclib.net (sends artist and song title)
 - A low battery warning with a power saver button
-- Notifications drop out of it; urgent ones and ones with buttons keep Omarchy's card
+- Notifications drop out of it, and a click opens one in full. Ones with buttons show them
+  there; urgent ones send off red rings, shake and pulse until you deal with them
+- Long commands show a running clock, then a tick or a red cross (fish, see below)
 - Hover card with quick toggles: Do Not Disturb, Stay Awake, Night Light, Screen Record and
-  Reminder, plus red warnings for passwordless sudo or login and remote sessions. It can stand
+  Reminder, passwordless sudo, plus red warnings for passwordless login and remote sessions. It can stand
   in for the `omarchy.indicators` bar widget
 - Type `timer 10`, `timer 90s`, `timer 1h` or `timer stop` in search
 - Optional: `touch ~/.local/state/island-autoclear` and every notification clears itself,
   urgent ones after 12 seconds (restart the shell afterwards)
-- Screenshots land in it: drag out, copy, edit or delete
-- A drop shelf for files and links
+- Screenshots land in it: drag out, copy, copy the text in it, send to your phone, edit or delete
+- A drop shelf for files and links; drop a file on the other half to send it with LocalSend
+- Search `qr` to show your clipboard as a QR code, or `scan` to read one off the screen
+- Clipboard, emoji, audio, Bluetooth and Wi-Fi as search pages
 - USB drives drop in with free space and an eject button
 - Browser downloads show size and speed; Steam downloads show percent
 - Omarchy's menu, browsable and searchable, plus apps and a calculator
 - Finds files by name, falls back to a web search, and confirms Shutdown, Reboot and Logout (`omarchy-shell island search`)
 - A settings panel (gear on the opened island) and three looks: black, glass, theme
-- Orange and green dots while the mic or camera is in use
+- Orange and green dots while the mic or camera is in use, and the name of the app using it
 - Optional: Claude Code status, and music and timer on the lock screen
 
 ## Install
 
 Needs Omarchy with the Quickshell bar, at the top of the screen. It also uses `jq`,
-`python3`, `patch`, `pactl`, `fuser`, `wl-copy`, `gio` and `fd`, which the installer checks for.
+`python3`, `patch`, `pactl`, `fuser`, `wl-copy`, `gio` and `fd`, which the installer checks for. Text copying, QR codes and sending use `tesseract`,
+`qrencode`, `zbarimg` and `localsend`, which ship with Omarchy.
 
 The island on its own, which leaves Omarchy's plugins untouched:
 
@@ -63,7 +71,23 @@ Or install everything from a clone:
   If a lock ever misbehaves, switch to a console (Ctrl+Alt+F3), log in and run
   `omarchy plugin disable` with the id of your lock clone.
 
+## Terminal commands
+
+For fish, copy the hook and open a new terminal:
+
+    cp ~/.config/omarchy/plugins/rustyisacat.island/fish/island-terminal.fish ~/.config/fish/conf.d/
+
+From a clone, copy `fish/island-terminal.fish` instead.
+
+## Pages on a shortcut
+
+`omarchy-shell island open clipboard` (or `emoji`, `audio`, `bluetooth`, `wifi`)
+opens that page; running it again closes it. Bind it in `~/.config/hypr/bindings.lua`.
+
 ## Settings
+
+Most features have a switch in the island's settings panel.
+
 
 A wake word or other always-on listener would keep the mic dot lit. Ignore it by
 stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
@@ -75,7 +99,8 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
     { "id": "rustyisacat.island", "disable": ["notifications", "privacy"] }
 
 Names: `media`, `popups` (volume and brightness), `notifications`, `screenshots`,
-`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`, `lyrics`, `battery`.
+`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`, `lyrics`, `battery`,
+`micapps`, `terminal`, `urgent`, `headset`, `capslock`, `unplug`, `qr`, `phone`, `shotextras`, `stopbutton`, `sudo`.
 Anything switched off behaves as it did before.
 
 ## Replace the Omarchy launcher
@@ -108,6 +133,7 @@ If you only used `omarchy plugin add`:
 
     omarchy plugin remove rustyisacat.island
 
-Delete any lines you added to your Hyprland config yourself.
+Delete any lines you added to your Hyprland config yourself, and
+`~/.config/fish/conf.d/island-terminal.fish` if you copied it.
 
 MIT. Patched files come from [Omarchy](https://github.com/basecamp/omarchy), also MIT.

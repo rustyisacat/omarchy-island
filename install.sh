@@ -25,6 +25,7 @@ if [[ $here -ef $target ]]; then
 else
   new_stage
   cp "$here"/{*.qml,*.js,*.py,claude-hook,manifest.json} "$stage/"
+  cp -r "$here/fish" "$stage/"
   chmod +x "$stage/claude-hook"
   omarchy plugin validate "$stage"
   if [[ -e $target || -L $target ]]; then
