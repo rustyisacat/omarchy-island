@@ -41,7 +41,8 @@ splits like liquid, and follows your theme's accent colour.
 
 ## Install
 
-Needs Omarchy with the Quickshell bar, at the top of the screen. It also uses `jq`,
+Needs Omarchy with the Quickshell bar. On a top or bottom bar the island sits in it;
+with a side bar it sits at the top middle of the screen. It also uses `jq`,
 `python3`, `patch`, `pactl`, `fuser`, `wl-copy`, `gio` and `fd`, which the installer checks for. Text copying, QR codes and sending use `tesseract`,
 `qrencode`, `zbarimg` and `localsend`, which ship with Omarchy.
 

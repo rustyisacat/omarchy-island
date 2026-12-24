@@ -16,6 +16,8 @@ Item {
   id: root
 
   property int barHeight: 26
+  // On a bottom bar everything hangs from the bottom edge and grows upward.
+  property bool atBottom: false
   property var widget: null
   property alias hitbox: hit
 
@@ -1031,14 +1033,14 @@ Item {
   Item {
     id: hit
     x: pill.x
-    y: 0
+    y: root.atBottom ? pill.y : 0
     width: pill.width + (bubble.visible ? bubble.width + 8 : 0)
-    height: pill.y + pill.height
+    height: root.atBottom ? root.height - pill.y : pill.y + pill.height
     DropArea {
       anchors.fill: parent
       onEntered: function(drag) { if (drag.hasUrls && root.on("shelf")) { drag.accept(Qt.CopyAction); root.dropping = true } }
       onPositionChanged: function(drag) {
-        var top = pill.y + root.baseHeight + root.claudeHeight + root.driveHeight + root.useHeight
+        var top = (root.atBottom ? 0 : pill.y) + root.baseHeight + root.claudeHeight + root.driveHeight + root.useHeight
         root.overSend = root.on("phone") && root.shelfHeight > 0 && drag.y >= top && drag.x > width / 2
       }
       onExited: { root.dropping = false; root.overSend = false }
@@ -1067,7 +1069,7 @@ Item {
     readonly property real gap: bubble.sep * (root.small + 8) - root.small
     readonly property real ax: pill.x + pill.width - r
     readonly property real bx: bubble.x + r
-    readonly property real cy: 1 + r
+    readonly property real cy: root.atBottom ? root.height - 1 - r : 1 + r
     readonly property real edge: r * 0.92
     readonly property real waist: edge * (1 - Math.max(0, gap) / 7)
     readonly property real pinch: 2 * waist - edge
@@ -1122,7 +1124,7 @@ Item {
     id: pill
     property real shake: 0
     x: Math.round((root.width - width) / 2) + shake
-    y: 1
+    y: root.atBottom ? root.height - height - 1 : 1
     SequentialAnimation {
       id: shaker
       loops: 3
@@ -1981,7 +1983,7 @@ Item {
   Rectangle {
     id: bubble
     width: root.small; height: root.small; radius: width / 2
-    y: 1
+    y: root.atBottom ? root.height - height - 1 : 1
     property real sep: root.bubbled ? 1 : 0
     Behavior on sep { enabled: root.animate; NumberAnimation { duration: 520; easing.type: Easing.OutBack; easing.overshoot: 1.1 } }
     x: pill.x + pill.width - width + sep * (width + 8)
@@ -2005,7 +2007,7 @@ Item {
   // Privacy dots: orange for the microphone, green for the camera.
   Row {
     x: pill.x + pill.width + (root.bubbled ? bubble.width + 8 : 0) + 3
-    y: 1 + (root.small - height) / 2
+    y: root.atBottom ? root.height - 1 - (root.small + height) / 2 : 1 + (root.small - height) / 2
     spacing: 3
     Repeater {
       model: [{ on: root.on("privacy") && privacy.mic, tint: "#ff9f0a" }, { on: root.on("privacy") && privacy.camera, tint: "#30d158" }]

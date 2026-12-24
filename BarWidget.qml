@@ -11,14 +11,16 @@ BarWidget {
   moduleName: "rustyisacat.island"
 
   readonly property var hostWindow: root.QsWindow.window
-  readonly property bool usable: !vertical && !!bar && bar.position === "top"
+  // Top or bottom: the island lives in the bar. A side bar is too narrow to hold
+  // it, so there it sits at the top middle of the screen, like a notch.
+  readonly property bool usable: !!bar
     && !bar.barHidden && !bar.sessionLocked && !underFullscreen
 
   // Search has to answer over a fullscreen window too.
   readonly property bool searchable: !!bar && !bar.sessionLocked
 
-  implicitWidth: usable ? island.reservedWidth : 0
-  implicitHeight: barSize
+  implicitWidth: vertical ? barSize : usable ? island.reservedWidth : 0
+  implicitHeight: vertical ? 0 : barSize
 
   Behavior on implicitWidth {
     enabled: Style.duration(1) > 0
@@ -50,7 +52,8 @@ BarWidget {
     Island {
       id: island
       anchors.fill: parent
-      barHeight: root.barSize
+      barHeight: root.vertical ? 26 : root.barSize
+      atBottom: !!root.bar && root.bar.position === "bottom"
       widget: root
     }
   }
