@@ -5,8 +5,8 @@ import qs.Commons
 //   recoil  speaker: kicks back and throws sound arcs
 //   shake   mute: shakes its head
 //   flare   brightness: swells inside a glow
-//   drop    plug and battery: falls into place
-//   pop     everything else: springs out
+//   drop    plug and battery: falls, squashes and ripples
+//   pop     everything else: springs out in a puff of light
 //   left / right  previous and next: lunge the way they point
 //   flip    play and pause: turns over into the other shape
 //   hop     the shelf folder: jumps and lands
@@ -25,6 +25,10 @@ PlainText {
     if (!visible) { owed = Date.now(); return }
     var all = { recoil: recoil, shake: shake, flare: flare, drop: drop, pop: pop, left: lunge, right: lunge, flip: flip, hop: hop }
     var a = all[motion] || pop
+    // One motion at a time, each starting from rest.
+    for (var key in all) all[key].stop()
+    move.x = 0; move.y = 0; squish.xScale = 1; squish.yScale = 1
+    scale = 1; opacity = 1; halo.opacity = 0; wet.progress = 1; arcs.fade = 0
     a.restart()
   }
 
@@ -45,74 +49,109 @@ PlainText {
     }
   }
   QtObject { id: arcs; property real spread: 0; property real fade: 0 }
-  Rectangle {
+  FxGlow {
     id: halo
-    visible: root.motion === "flare"
     anchors.centerIn: parent
     z: -1
-    width: 16; height: 16; radius: 8
-    color: root.color
+    width: Math.max(18, root.font.pixelSize * 1.5)
+    tint: root.color
+    strength: 0.75
     opacity: 0
+  }
+  Rectangle {
+    id: wet
+    property real progress: 1
+    anchors.centerIn: parent
+    z: -1
+    width: root.font.pixelSize * (0.8 + progress)
+    height: width
+    radius: width / 2
+    color: "transparent"
+    border.width: 1.2
+    border.color: root.color
+    visible: progress < 1
+    opacity: 0.6 * (1 - progress)
   }
 
   ParallelAnimation {
     id: recoil
     SequentialAnimation {
-      NumberAnimation { target: move; property: "x"; to: -4; duration: 70; easing.type: Easing.OutQuad }
-      NumberAnimation { target: move; property: "x"; to: 0; duration: 260; easing.type: Easing.OutBack }
+      NumberAnimation { target: move; property: "x"; to: -4; duration: Style.duration(70); easing.type: Easing.OutQuad }
+      NumberAnimation { target: move; property: "x"; to: 0; duration: Style.duration(260); easing.type: Easing.OutBack }
     }
-    NumberAnimation { target: arcs; property: "spread"; from: 0; to: 1; duration: 380; easing.type: Easing.OutCubic }
-    NumberAnimation { target: arcs; property: "fade"; from: 1; to: 0; duration: 380; easing.type: Easing.InQuad }
+    NumberAnimation { target: arcs; property: "spread"; from: 0; to: 1; duration: Style.duration(380); easing.type: Easing.OutCubic }
+    NumberAnimation { target: arcs; property: "fade"; from: 1; to: 0; duration: Style.duration(380); easing.type: Easing.InQuad }
   }
   SequentialAnimation {
     id: shake
-    NumberAnimation { target: move; property: "x"; to: -4; duration: 55 }
-    NumberAnimation { target: move; property: "x"; to: 4; duration: 90 }
-    NumberAnimation { target: move; property: "x"; to: -3; duration: 80 }
-    NumberAnimation { target: move; property: "x"; to: 0; duration: 60 }
+    NumberAnimation { target: move; property: "x"; to: -4; duration: Style.duration(55) }
+    NumberAnimation { target: move; property: "x"; to: 4; duration: Style.duration(90) }
+    NumberAnimation { target: move; property: "x"; to: -3; duration: Style.duration(80) }
+    NumberAnimation { target: move; property: "x"; to: 0; duration: Style.duration(60) }
   }
   ParallelAnimation {
     id: flare
     SequentialAnimation {
-      NumberAnimation { target: root; property: "scale"; to: 1.35; duration: 130; easing.type: Easing.OutQuad }
-      NumberAnimation { target: root; property: "scale"; to: 1; duration: 300; easing.type: Easing.InOutSine }
+      NumberAnimation { target: root; property: "scale"; to: 1.35; duration: Style.duration(130); easing.type: Easing.OutQuad }
+      NumberAnimation { target: root; property: "scale"; to: 1; duration: Style.duration(300); easing.type: Easing.InOutSine }
     }
-    NumberAnimation { target: halo; property: "scale"; from: 0.5; to: 1.9; duration: 430; easing.type: Easing.OutCubic }
-    NumberAnimation { target: halo; property: "opacity"; from: 0.55; to: 0; duration: 430 }
+    NumberAnimation { target: halo; property: "scale"; from: 0.5; to: 1.9; duration: Style.duration(430); easing.type: Easing.OutCubic }
+    NumberAnimation { target: halo; property: "opacity"; from: 0.9; to: 0; duration: Style.duration(430) }
+  }
+  // falls, squashes like a droplet where it lands, and sends out a ring
+  SequentialAnimation {
+    id: drop
+    ParallelAnimation {
+      NumberAnimation { target: move; property: "y"; from: -16; to: 0; duration: Style.duration(230); easing.type: Easing.InQuad }
+      NumberAnimation { target: squish; property: "yScale"; from: 1.25; to: 1.1; duration: Style.duration(230) }
+      NumberAnimation { target: root; property: "opacity"; from: 0; to: 1; duration: Style.duration(140) }
+    }
+    ParallelAnimation {
+      SequentialAnimation {
+        NumberAnimation { target: squish; property: "yScale"; to: 0.7; duration: Style.duration(80); easing.type: Easing.OutQuad }
+        NumberAnimation { target: squish; property: "yScale"; to: 1; duration: Style.duration(280); easing.type: Easing.OutBack }
+      }
+      SequentialAnimation {
+        NumberAnimation { target: squish; property: "xScale"; to: 1.28; duration: Style.duration(80); easing.type: Easing.OutQuad }
+        NumberAnimation { target: squish; property: "xScale"; to: 1; duration: Style.duration(280); easing.type: Easing.OutBack }
+      }
+      NumberAnimation { target: wet; property: "progress"; from: 0; to: 1; duration: Style.duration(520); easing.type: Easing.OutCubic }
+      NumberAnimation { target: halo; property: "opacity"; from: 0.8; to: 0; duration: Style.duration(520) }
+      NumberAnimation { target: halo; property: "scale"; from: 0.7; to: 1.6; duration: Style.duration(520); easing.type: Easing.OutCubic }
+    }
   }
   ParallelAnimation {
-    id: drop
-    NumberAnimation { target: move; property: "y"; from: -16; to: 0; duration: 520; easing.type: Easing.OutBounce }
-    NumberAnimation { target: root; property: "opacity"; from: 0; to: 1; duration: 140 }
-  }
-  SequentialAnimation {
     id: pop
-    NumberAnimation { target: root; property: "scale"; to: 1.45; duration: 90; easing.type: Easing.OutQuad }
-    NumberAnimation { target: root; property: "scale"; to: 1; duration: 340; easing.type: Easing.OutElastic }
+    SequentialAnimation {
+      NumberAnimation { target: root; property: "scale"; to: 1.4; duration: Style.duration(100); easing.type: Easing.OutQuad }
+      NumberAnimation { target: root; property: "scale"; to: 1; duration: Style.duration(320); easing.type: Easing.OutBack }
+    }
+    NumberAnimation { target: halo; property: "opacity"; from: 0.6; to: 0; duration: Style.duration(420) }
+    NumberAnimation { target: halo; property: "scale"; from: 0.6; to: 1.5; duration: Style.duration(420); easing.type: Easing.OutCubic }
   }
   SequentialAnimation {
     id: lunge
     ParallelAnimation {
-      NumberAnimation { target: move; property: "x"; to: root.motion === "left" ? -7 : 7; duration: 90; easing.type: Easing.OutQuad }
-      NumberAnimation { target: squish; property: "xScale"; to: 1.3; duration: 90 }
+      NumberAnimation { target: move; property: "x"; to: root.motion === "left" ? -7 : 7; duration: Style.duration(90); easing.type: Easing.OutQuad }
+      NumberAnimation { target: squish; property: "xScale"; to: 1.3; duration: Style.duration(90) }
     }
     ParallelAnimation {
-      NumberAnimation { target: move; property: "x"; to: 0; duration: 320; easing.type: Easing.OutBack }
-      NumberAnimation { target: squish; property: "xScale"; to: 1; duration: 320; easing.type: Easing.OutBack }
+      NumberAnimation { target: move; property: "x"; to: 0; duration: Style.duration(320); easing.type: Easing.OutBack }
+      NumberAnimation { target: squish; property: "xScale"; to: 1; duration: Style.duration(320); easing.type: Easing.OutBack }
     }
   }
   SequentialAnimation {
     id: flip
-    NumberAnimation { target: squish; property: "xScale"; from: 0; to: 1; duration: 260; easing.type: Easing.OutBack }
+    NumberAnimation { target: squish; property: "xScale"; from: 0; to: 1; duration: Style.duration(260); easing.type: Easing.OutBack }
   }
   SequentialAnimation {
     id: hop
     ParallelAnimation {
-      NumberAnimation { target: move; property: "y"; to: -6; duration: 150; easing.type: Easing.OutQuad }
-      NumberAnimation { target: squish; property: "yScale"; to: 1.2; duration: 150 }
+      NumberAnimation { target: move; property: "y"; to: -6; duration: Style.duration(150); easing.type: Easing.OutQuad }
+      NumberAnimation { target: squish; property: "yScale"; to: 1.2; duration: Style.duration(150) }
     }
-    NumberAnimation { target: move; property: "y"; to: 0; duration: 130; easing.type: Easing.InQuad }
-    NumberAnimation { target: squish; property: "yScale"; to: 0.7; duration: 70 }
-    NumberAnimation { target: squish; property: "yScale"; to: 1; duration: 180; easing.type: Easing.OutBack }
+    NumberAnimation { target: move; property: "y"; to: 0; duration: Style.duration(130); easing.type: Easing.InQuad }
+    NumberAnimation { target: squish; property: "yScale"; to: 0.7; duration: Style.duration(70) }
+    NumberAnimation { target: squish; property: "yScale"; to: 1; duration: Style.duration(180); easing.type: Easing.OutBack }
   }
 }
