@@ -3,6 +3,8 @@
 A Dynamic Island for the Omarchy bar. It sits in the middle, stretches and
 splits like liquid, and follows your theme's accent colour.
 
+![demo](screenshots/demo.gif)
+
 ![player](screenshots/player.png)
 ![split](screenshots/split.png)
 ![search](screenshots/search.png)
@@ -41,6 +43,14 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
 
     { "id": "rustyisacat.island", "ignoreMics": ["my-wakeword"] }
 
+## Switching features off
+
+    { "id": "rustyisacat.island", "disable": ["notifications", "privacy"] }
+
+Names: `media`, `popups` (volume and brightness), `notifications`, `screenshots`,
+`shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`.
+Anything switched off behaves as it did before.
+
 ## Your own progress bars
 
     omarchy-shell island job "Building" 40
@@ -49,7 +59,9 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
 
 ## Remove
 
-    omarchy plugin disable rustyisacat.island
-    omarchy plugin list        # then disable the clones the installer made
+    ./uninstall.sh
+
+This removes the island, the clones it patched (Omarchy's originals come back)
+and the Claude hook. Delete the SUPER+D line from your bindings yourself.
 
 MIT. Patched files come from [Omarchy](https://github.com/basecamp/omarchy), also MIT.

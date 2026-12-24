@@ -20,6 +20,10 @@ Item {
   readonly property color dim: "#8e8e93"
   readonly property bool animate: Style.duration(1) > 0
 
+  // Features named in the widget's "disable" setting are switched off.
+  readonly property var disabled: widget ? widget.setting("disable", []) : []
+  function on(feature) { return disabled.indexOf(feature) < 0 }
+
   // ---- media ----
   readonly property var player: {
     var list = Mpris.players.values
@@ -32,7 +36,7 @@ Item {
   }
   readonly property bool playing: !!player && player.isPlaying
   property bool mediaLingers: false
-  readonly property bool hasMedia: !!player && !!player.trackTitle && (playing || mediaLingers)
+  readonly property bool hasMedia: on("media") && !!player && !!player.trackTitle && (playing || mediaLingers)
   onPlayingChanged: {
     if (playing) { mediaLingers = true; lingerTimer.stop() }
     else lingerTimer.restart()
@@ -139,6 +143,7 @@ Item {
     function onMutedChanged() { root.announceVolume() }
   }
   function announceVolume() {
+    if (!on("popups")) return
     var a = sink.audio
     var v = a.muted ? 0 : Math.min(1, a.volume)
     announce(a.muted || v === 0 ? "󰖁" : v < 0.5 ? "󰖀" : "󰕾", "", v)
@@ -149,7 +154,7 @@ Item {
   Connections {
     target: UPower
     function onOnBatteryChanged() {
-      root.announce(UPower.onBattery ? "󰁹" : "󰂄", UPower.onBattery ? "On battery" : "Charging", root.charge / 100, 2600, UPower.onBattery ? "" : "charge")
+      if (root.on("charging")) root.announce(UPower.onBattery ? "󰁹" : "󰂄", UPower.onBattery ? "On battery" : "Charging", root.charge / 100, 2600, UPower.onBattery ? "" : "charge")
     }
   }
 
@@ -159,7 +164,7 @@ Item {
       required property var modelData
       target: modelData
       function onConnectedChanged() {
-        root.announce(modelData.connected ? "󰂱" : "󰂲",
+        if (root.on("bluetooth")) root.announce(modelData.connected ? "󰂱" : "󰂲",
           modelData.name + (modelData.connected ? " connected" : " disconnected"), -1, 2600)
       }
     }
@@ -257,6 +262,7 @@ Item {
   function shelfable(url) { return /^(file|https?):\/\//.test(String(url)) }
   function setShelf(list) { shelf = list; shelfFile.setText(JSON.stringify(list)) }
   function hold(urls) {
+    if (!on("shelf")) return
     var list = shelf.slice()
     for (var i = 0; i < urls.length; i++) {
       var u = String(urls[i]).trim()
@@ -316,7 +322,7 @@ Item {
       return "ok"
     }
     function search(): string {
-      if (!root.widget || !root.widget.usable) return "no"
+      if (!root.widget || !root.widget.usable || !root.on("search")) return "no"
       if (root.searching) root.searching = false; else root.openSearch()
       return "ok"
     }
@@ -327,7 +333,7 @@ Item {
     function claude(payload: string): string {
       try {
         var p = JSON.parse(payload)
-        root.setClaude(String(p.id), String(p.state), root.plain(p.name, 24))
+        if (root.on("claude")) root.setClaude(String(p.id), String(p.state), root.plain(p.name, 24))
       } catch (e) { return "bad" }
       return "ok"
     }
@@ -336,6 +342,7 @@ Item {
       if (!root.widget || !root.widget.usable) return "no"
       try {
         var p = JSON.parse(payload)
+        if (!root.on(p.shot ? "screenshots" : "notifications")) return "no"
         if (p.shot) {
           Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
           root.showShot(String(p.shot), Array.isArray(p.edit) ? p.edit.map(String) : [])
@@ -350,7 +357,7 @@ Item {
       return "ok"
     }
     function osd(payload: string): string {
-      if (!root.widget || !root.widget.usable) return "no"
+      if (!root.widget || !root.widget.usable || !root.on("popups")) return "no"
       try {
         var p = JSON.parse(payload)
         root.flash = { icon: String(p.icon || ""), title: root.plain(p.message, 60), value: p.value >= 0 ? Number(p.value) : -1, kind: "", key: String(p.key || "") }
@@ -371,7 +378,7 @@ Item {
   readonly property var live: {
     var list = []
     if (claudeNeeds) list.push("claude")
-    if (recording) list.push("record")
+    if (recording && on("recording")) list.push("record")
     if (hasTimer) list.push("timer")
     if (job) list.push("job")
     if (claudeTop && !claudeNeeds) list.push("claude")
@@ -387,7 +394,7 @@ Item {
   readonly property int small: barHeight - 2
   readonly property int baseHeight: hasMedia ? 156 : 112
   readonly property int claudeHeight: claudeList.length ? Math.min(3, claudeList.length) * 24 + 6 : 0
-  readonly property int shelfHeight: shelf.length || dropping ? 78 : 0
+  readonly property int shelfHeight: on("shelf") && (shelf.length || dropping) ? 78 : 0
   readonly property var size: {
     switch (mode) {
     case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + shelfHeight)
@@ -409,7 +416,7 @@ Item {
   readonly property int reservedWidth: {
     var w = flash ? (flash.title ? 300 : 240)
       : primary === "media" ? 230 : primary === "claude" ? 220 : primary === "job" ? 250 : primary === "idle" ? 90 : 130
-    return w + (secondary !== "" ? 2 * (small + 8) : 0) + (privacy.mic || privacy.camera ? 40 : 12)
+    return w + (secondary !== "" ? 2 * (small + 8) : 0) + (on("privacy") && (privacy.mic || privacy.camera) ? 40 : 12)
   }
 
   Timer { id: openDelay; interval: 110; onTriggered: root.hovered = true }
@@ -477,7 +484,7 @@ Item {
     height: pill.y + pill.height
     DropArea {
       anchors.fill: parent
-      onEntered: function(drag) { if (drag.hasUrls) { drag.accept(Qt.CopyAction); root.dropping = true } }
+      onEntered: function(drag) { if (drag.hasUrls && root.on("shelf")) { drag.accept(Qt.CopyAction); root.dropping = true } }
       onExited: root.dropping = false
       onDropped: function(drop) {
         if (drop.hasUrls) { root.hold(drop.urls); drop.accept(Qt.CopyAction) }
@@ -547,7 +554,7 @@ Item {
 
     // idle: a camera dot, so it reads as a notch
     Layer {
-      active: root.mode === "idle" && root.shelf.length === 0
+      active: root.mode === "idle" && (!root.on("shelf") || root.shelf.length === 0)
       Rectangle { anchors.centerIn: parent; anchors.horizontalCenterOffset: 26; width: 7; height: 7; radius: 3.5; color: "#161a2b" }
     }
 
@@ -667,7 +674,7 @@ Item {
     }
 
     Layer {
-      active: root.mode === "idle" && root.shelf.length > 0
+      active: root.mode === "idle" && root.on("shelf") && root.shelf.length > 0
       MoveIcon { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "󰉋"; color: root.accent; font.pixelSize: 14; motion: "hop"; trigger: root.shelf.length + root.mode }
       PlainText { x: 34; anchors.verticalCenter: parent.verticalCenter; text: String(root.shelf.length) }
     }
@@ -965,7 +972,7 @@ Item {
     y: 1 + (root.small - height) / 2
     spacing: 3
     Repeater {
-      model: [{ on: privacy.mic, tint: "#ff9f0a" }, { on: privacy.camera, tint: "#30d158" }]
+      model: [{ on: root.on("privacy") && privacy.mic, tint: "#ff9f0a" }, { on: root.on("privacy") && privacy.camera, tint: "#30d158" }]
       Rectangle {
         required property var modelData
         visible: modelData.on

@@ -13,6 +13,10 @@ for arg in "$@"; do
   esac
 done
 
+for need in jq python3 patch pactl fuser wl-copy gio; do
+  command -v $need >/dev/null || { echo "missing required command: $need" >&2; exit 1; }
+done
+
 mkdir -p "$plugins/$id"
 cp "$here"/plugin/* "$plugins/$id/"
 chmod +x "$plugins/$id/claude-hook"
@@ -27,20 +31,29 @@ clone_of() {
   done
 }
 
-# Clone a built-in plugin and patch the copy. A clone you already have is left alone.
+# Clone a built-in plugin and patch the copy. A clone you already have is left
+# alone, and a patch that fails takes its clone with it. Callers test the result,
+# which turns `set -e` off in here, so every step is checked by hand.
 redirect() {
-  local name=$1 dir
-  if [[ -n $(clone_of "$name") ]]; then
-    echo "skipped $name: you already have a clone of it (see patches/$name.patch)"
+  local name=$1 dir source=${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/$1
+  dir=$(clone_of "$name")
+  if [[ -n $dir ]]; then
+    grep -rqi island "$dir" --include='*.qml' && { echo "$name is already patched"; return 0; }
+    echo "skipped $name: you already have your own clone of it (see patches/$name.patch)"
     return 1
   fi
-  if ! patch --dry-run -s -d "${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/$name" -p1 < "$here/patches/$name.patch" >/dev/null; then
+  if ! patch --dry-run -s -d "$source" -p1 < "$here/patches/$name.patch" >/dev/null; then
     echo "skipped $name: your Omarchy version differs too much for the patch"
     return 1
   fi
-  omarchy plugin clone "omarchy.$name"
+  omarchy plugin clone "omarchy.$name" || return 1
   dir=$(clone_of "$name")
-  patch -s -d "$dir" -p1 < "$here/patches/$name.patch"
+  [[ -n $dir ]] || return 1
+  if ! patch -s -d "$dir" -p1 < "$here/patches/$name.patch"; then
+    echo "skipped $name: the patch failed, removing the clone"
+    omarchy plugin remove "$(basename "$dir")" --yes
+    return 1
+  fi
 }
 
 redirect notifications || true
