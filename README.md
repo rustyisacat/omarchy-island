@@ -20,7 +20,8 @@ splits like liquid, and follows your theme's accent colour.
 - A drop shelf for files and links
 - USB drives drop in with free space and an eject button
 - Browser downloads show size and speed; Steam downloads show percent
-- Omarchy's menu, browsable and searchable, plus apps and a calculator (`omarchy-shell island search`)
+- Omarchy's menu, browsable and searchable, plus apps and a calculator
+- Finds files by name, falls back to a web search, and confirms Shutdown, Reboot and Logout (`omarchy-shell island search`)
 - A settings panel (gear on the opened island) and three looks: black, glass, theme
 - Orange and green dots while the mic or camera is in use
 - Optional: Claude Code status, and music and timer on the lock screen

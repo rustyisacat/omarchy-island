@@ -89,7 +89,6 @@ Item {
   property int picked: 0
   property var pointerAt: null
   property var uses: ({})
-  onQueryChanged: picked = 0
   FileView {
     id: usesFile
     path: Quickshell.env("HOME") + "/.local/state/island-launches.json"
@@ -121,7 +120,7 @@ Item {
   // Which menu the list is showing; "" is the top.
   property string level: ""
   readonly property string levelName: level && menu.all[level] ? String(menu.all[level].label) : ""
-  onLevelChanged: picked = 0
+  onLevelChanged: { picked = 0; armed = "" }
   function back() {
     var parts = level.split(".")
     var left = level
@@ -144,6 +143,18 @@ Item {
   }
   function byRank(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) }
 
+  Files {
+    id: files
+    query: root.searching && root.level === "" && root.calculate(root.query.trim()) === "" ? root.query.trim() : ""
+  }
+
+  // Power actions that lose your work take a second Enter.
+  readonly property var risky: ["system.shutdown", "system.reboot", "system.logout", "system.firmware", "system.hibernate"]
+  property string armed: ""
+  property double armedAt: 0
+  onPickedChanged: armed = ""
+  onQueryChanged: { picked = 0; armed = "" }
+
   // With nothing typed this is Omarchy's menu, level by level. Typing searches
   // everything below where you are; at the top that includes apps.
   readonly property var results: {
@@ -165,12 +176,18 @@ Item {
       m.rank = t * 1000 + Math.min(999, uses["menu:" + m.menu] || 0)
       found.push(m)
     }
-    return found.sort(byRank).slice(0, 30)
+    var out = found.sort(byRank).slice(0, 30)
+    if (level !== "") return out
+    // Files come after apps and settings; the web only when nothing else matched.
+    if (files.answered === query.trim()) out = out.concat(files.found)
+    if (!out.length && !files.pending) out = [{ web: query.trim(), glyph: "󰖟", name: "Search the web", detail: query.trim() }]
+    return out
   }
 
   function openSearch() {
     try { uses = JSON.parse(usesFile.text()) || {} } catch (e) {}
     query = ""
+    armed = ""
     level = ""
     menu.check()
     pointerAt = null
@@ -178,6 +195,16 @@ Item {
   }
   function run(result) {
     if (!result) return
+    if (result.menu && risky.indexOf(result.menu) >= 0) {
+      if (armed !== result.menu) {
+        armed = result.menu
+        armedAt = Date.now()
+        shaker.restart()
+        return
+      }
+      // A held or bounced Enter is not a second press.
+      if (Date.now() - armedAt < 400) return
+    }
     if (result.folder) {
       var next_ = result.target
       field.text = ""
@@ -185,6 +212,10 @@ Item {
       return
     }
     if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
+    else if (result.file) Quickshell.execDetached(["xdg-open", result.file])
+    else if (result.web) Quickshell.execDetached(["xdg-open",
+      String(widget ? widget.setting("webSearch", "https://duckduckgo.com/?q=%s") : "https://duckduckgo.com/?q=%s")
+        .replace("%s", encodeURIComponent(result.web))])
     else {
       var id = result.menu ? "menu:" + result.menu : result.entry.id
       var next = Object.assign({}, uses)
@@ -466,6 +497,7 @@ Item {
       if (root.searching) root.searching = false; else root.openSearch()
       return "ok"
     }
+    function armedRow(): string { return root.armed }
     function go(level: string): string { if (root.searching) { field.text = ""; root.level = level } return root.results.map(function(r) { return r.name }).join(" | ") }
     function type(text: string): string { if (root.searching) field.text = text; return root.results.map(function(r) { return r.name }).join(" | ") }
     function peek(open: string): string { root.forced = open === "true"; return "ok" }
@@ -698,8 +730,8 @@ Item {
     radius: Math.min(height / 2, 30)
     color: root.fill
     clip: true
-    border.width: 1
-    border.color: root.edge
+    border.width: root.searching && root.armed ? 2 : 1
+    border.color: root.searching && root.armed ? "#ff453a" : root.edge
     Behavior on width { enabled: root.animate; Spring {} }
     Behavior on height { enabled: root.animate; Spring {} }
 
@@ -925,7 +957,8 @@ Item {
           width: rows.width; height: 40
           Glyph {
             x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !line.modelData.entry
-            text: line.modelData.glyph || "󰃬"; font.pixelSize: 18; color: root.accent
+            text: line.modelData.file ? (line.modelData.folder_ ? "󰉋" : "󰈔") : line.modelData.glyph || "󰃬"
+            font.pixelSize: 18; color: root.armed && root.armed === line.modelData.menu ? "#ff453a" : root.accent
             font.family: line.modelData.font || Style.font.family
           }
           Image {
@@ -933,11 +966,16 @@ Item {
             sourceSize: Qt.size(48, 48); asynchronous: true
             source: line.modelData.entry ? Quickshell.iconPath(line.modelData.entry.icon, "application-x-executable") : ""
           }
-          PlainText { x: 50; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.55; text: line.modelData.name }
+          Rectangle { anchors.fill: parent; radius: 14; color: "#66ff453a"; visible: root.armed !== "" && root.armed === line.modelData.menu; z: -1 }
+          PlainText {
+            x: 50; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.55
+            text: root.armed && root.armed === line.modelData.menu ? line.modelData.name + "? Press again" : line.modelData.name
+          }
           PlainText {
             anchors.right: parent.right; anchors.rightMargin: line.modelData.folder ? 30 : 14; anchors.verticalCenter: parent.verticalCenter
             width: parent.width * 0.3; horizontalAlignment: Text.AlignRight
-            color: root.dim; font.pixelSize: Style.font.bodySmall; text: line.modelData.detail || ""
+            color: root.dim; font.pixelSize: Style.font.bodySmall; elide: line.modelData.file ? Text.ElideLeft : Text.ElideRight
+            text: line.modelData.file ? line.modelData.where : line.modelData.detail || ""
           }
           PlainText { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; visible: !!line.modelData.folder; color: root.dim; text: "›"; font.pixelSize: 18 }
           MouseArea {
@@ -953,7 +991,7 @@ Item {
           }
         }
       }
-      PlainText { x: 24; y: 54; visible: root.results.length === 0; color: root.dim; text: "Nothing found" }
+      PlainText { x: 24; y: 54; visible: root.results.length === 0; color: root.dim; text: files.pending ? "Searching files…" : "Nothing found" }
     }
 
     Layer {
