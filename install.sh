@@ -13,7 +13,7 @@ for arg in "$@"; do
   esac
 done
 
-for need in jq python3 patch pactl fuser wl-copy gio; do
+for need in jq python3 patch pactl fuser wl-copy gio fd; do
   command -v $need >/dev/null || { echo "missing required command: $need" >&2; exit 1; }
 done
 
