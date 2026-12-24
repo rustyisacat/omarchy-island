@@ -14,6 +14,9 @@ BarWidget {
   readonly property bool usable: !vertical && !!bar && bar.position === "top"
     && !bar.barHidden && !bar.sessionLocked && !underFullscreen
 
+  // Search has to answer over a fullscreen window too.
+  readonly property bool searchable: !!bar && !bar.sessionLocked
+
   implicitWidth: usable ? island.reservedWidth : 0
   implicitHeight: barSize
 
@@ -25,7 +28,7 @@ BarWidget {
   PanelWindow {
     id: panel
     screen: root.hostWindow ? root.hostWindow.screen : null
-    visible: root.usable && root.hostWindow !== null
+    visible: (root.usable || island.searching && root.searchable) && root.hostWindow !== null
     // While searching it covers the screen, so a click outside can close it.
     anchors { top: true; left: true; right: true; bottom: island.searching || island.settingsOpen }
     implicitHeight: 420

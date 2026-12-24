@@ -20,7 +20,7 @@ splits like liquid, and follows your theme's accent colour.
 - A drop shelf for files and links
 - USB drives drop in with free space and an eject button
 - Browser downloads show size and speed; Steam downloads show percent
-- App search and a calculator (`omarchy-shell island search`)
+- Search for apps, every Omarchy menu entry, and a calculator (`omarchy-shell island search`)
 - A settings panel (gear on the opened island) and three looks: black, glass, theme
 - Orange and green dots while the mic or camera is in use
 - Optional: Claude Code status, and music and timer on the lock screen
@@ -55,6 +55,13 @@ stream-name prefix in the island's entry in `~/.config/omarchy/shell.json`:
 Names: `media`, `popups` (volume and brightness), `notifications`, `screenshots`,
 `shelf`, `search`, `claude`, `recording`, `charging`, `bluetooth`, `privacy`, `drives`, `downloads`, `lyrics`, `battery`.
 Anything switched off behaves as it did before.
+
+## Replace the Omarchy launcher
+
+To open island search with SUPER+Space, with the Omarchy menu as a fallback, add
+to `~/.config/hypr/bindings.lua`:
+
+    o.rebind("SUPER + SPACE", "Search", [=[[ "$(omarchy-shell island search)" = ok ] || omarchy-menu toggle root]=])
 
 ## Glass blur
 

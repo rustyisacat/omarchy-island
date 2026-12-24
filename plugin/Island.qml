@@ -116,6 +116,9 @@ Item {
     return extra.indexOf(q) >= 0 ? 1 : 0
   }
 
+  MenuEntries { id: menu }
+
+  // Apps and Omarchy menu entries together; on an equal match the app wins.
   readonly property var results: {
     if (!searching) return []
     var q = query.trim().toLowerCase()
@@ -127,15 +130,27 @@ Item {
       var a = apps[i]
       if (a.noDisplay) continue
       var s = q ? score(a, q) : 1
-      if (s) found.push({ entry: a, name: a.name, detail: a.genericName || "", rank: s * 1000 + Math.min(999, uses[a.id] || 0) })
+      if (s) found.push({ entry: a, name: a.name, detail: a.genericName || "", rank: s * 1000 + Math.min(999, uses[a.id] || 0) + 0.5 })
+    }
+    if (q.length > 1) {
+      for (var j = 0; j < menu.list.length; j++) {
+        var m = menu.list[j]
+        var label = m.name.toLowerCase()
+        var t = label.indexOf(q) === 0 ? 4 : label.indexOf(" " + q) >= 0 ? 3 : label.indexOf(q) >= 0 ? 2
+          : (m.words + " " + label).indexOf(q) >= 0 ? 1 : 0
+        if (t) found.push({ menu: m.id, glyph: m.icon, name: m.name, detail: m.path || "Omarchy", rank: t * 1000 + Math.min(999, uses["menu:" + m.id] || 0) })
+      }
     }
     found.sort(function(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) })
+    // With nothing typed, the last row is the way into the whole menu.
+    if (!q) return found.slice(0, 5).concat([{ menu: "root", glyph: "󰍜", name: "Omarchy menu", detail: "Everything else" }])
     return found.slice(0, 6)
   }
 
   function openSearch() {
     try { uses = JSON.parse(usesFile.text()) || {} } catch (e) {}
     query = ""
+    menu.check()
     pointerAt = null
     searching = true
   }
@@ -143,12 +158,13 @@ Item {
     if (!result) return
     if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
     else {
-      var id = result.entry.id
+      var id = result.menu ? "menu:" + result.menu : result.entry.id
       var next = Object.assign({}, uses)
       next[id] = (next[id] || 0) + 1
       uses = next
       usesFile.setText(JSON.stringify(next))
-      Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"])
+      if (result.menu) Quickshell.execDetached(["omarchy-menu", "summon", result.menu])
+      else Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"])
     }
     searching = false
   }
@@ -418,7 +434,7 @@ Item {
     function theme(name: string): string { if (["black", "glass", "theme"].indexOf(name) < 0) return "black, glass or theme"; root.look(name); return "ok" }
     function lyric(): string { return lyrics.available ? lyrics.index + "/" + lyrics.lines.length : "none" }
     function search(): string {
-      if (!root.widget || !root.widget.usable || !root.on("search")) return "no"
+      if (!root.widget || !root.widget.searchable || !root.on("search")) return "no"
       if (root.searching) root.searching = false; else root.openSearch()
       return "ok"
     }
@@ -850,7 +866,7 @@ Item {
         Keys.onUpPressed: root.picked = Math.max(0, root.picked - 1)
         Keys.onDownPressed: root.picked = Math.min(root.results.length - 1, root.picked + 1)
         Keys.onTabPressed: root.picked = (root.picked + 1) % Math.max(1, root.results.length)
-        PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: "Search apps or do math" }
+        PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: "Search apps, settings, or do math" }
       }
       // The highlight slides between rows.
       Rectangle {
@@ -866,7 +882,7 @@ Item {
           required property var modelData
           required property int index
           x: 10; y: 56 + index * 40; width: parent.width - 20; height: 38
-          Glyph { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !parent.modelData.entry; text: "󰃬"; font.pixelSize: 18; color: root.accent }
+          Glyph { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !parent.modelData.entry; text: parent.modelData.glyph || "󰃬"; font.pixelSize: 18; color: root.accent }
           Image {
             x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24
             sourceSize: Qt.size(48, 48); asynchronous: true
