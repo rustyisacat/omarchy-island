@@ -120,7 +120,15 @@ Item {
   // Which menu the list is showing; "" is the top.
   property string level: ""
   readonly property string levelName: level && menu.all[level] ? String(menu.all[level].label) : ""
-  onLevelChanged: { picked = 0; armed = "" }
+  property bool hurried: false
+  signal paged()
+  onLevelChanged: {
+    picked = 0; armed = ""
+    hurried = calm.running
+    calm.restart()
+    paged()
+  }
+  Timer { id: calm; interval: 260; onTriggered: root.hurried = false }
   function back() {
     var parts = level.split(".")
     var left = level
@@ -732,8 +740,11 @@ Item {
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
     border.color: root.searching && root.armed ? "#ff453a" : root.edge
-    Behavior on width { enabled: root.animate; Spring {} }
-    Behavior on height { enabled: root.animate; Spring {} }
+    Behavior on width { enabled: root.animate && !root.searching; Spring {} }
+    Behavior on height { enabled: root.animate && !root.searching; Spring {} }
+    // A list changes height often; a spring re-kicked each time jitters.
+    Behavior on width { enabled: root.animate && root.searching; NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
+    Behavior on height { enabled: root.animate && root.searching; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
 
     // idle: a camera dot, so it reads as a notch
     Layer {
@@ -943,13 +954,31 @@ Item {
         model: root.results
         currentIndex: root.picked
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: Style.duration(130)
+        highlightMoveDuration: root.hurried || calm.running ? 0 : Style.duration(130)
         highlightMoveVelocity: -1
         highlight: Rectangle { radius: 14; color: "#2c2c2e" }
-        onModelChanged: { positionViewAtIndex(root.picked, ListView.Contain); if (root.animate) slide.restart() }
+        // A new list resets the view's own index, so bind it again.
+        onModelChanged: {
+          currentIndex = Qt.binding(function() { return root.picked })
+          positionViewAtIndex(root.picked, ListView.Contain)
+        }
         onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-        // a new level arrives from the side
-        NumberAnimation { id: slide; target: rows.contentItem; property: "x"; from: 22; to: 0; duration: 180; easing.type: Easing.OutCubic }
+        // A new level arrives from the side, unless you are already moving on.
+        transform: Translate { id: shift }
+        Connections {
+          target: root
+          function onPaged() {
+            slide.stop()
+            shift.x = 0
+            rows.opacity = 1
+            if (root.animate && !root.hurried) slide.start()
+          }
+        }
+        ParallelAnimation {
+          id: slide
+          NumberAnimation { target: shift; property: "x"; from: 16; to: 0; duration: 150; easing.type: Easing.OutCubic }
+          NumberAnimation { target: rows; property: "opacity"; from: 0.3; to: 1; duration: 150 }
+        }
         delegate: Item {
           id: line
           required property var modelData
