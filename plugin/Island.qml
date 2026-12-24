@@ -149,6 +149,11 @@ Item {
     }
     return found
   }
+  // What the list draws. It holds still while the island closes, so the rows
+  // fade out with it instead of vanishing first.
+  property var listed: []
+  onResultsChanged: if (searching) listed = results
+
   function byRank(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) }
 
   Files {
@@ -740,11 +745,10 @@ Item {
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
     border.color: root.searching && root.armed ? "#ff453a" : root.edge
-    Behavior on width { enabled: root.animate && !root.searching; Spring {} }
-    Behavior on height { enabled: root.animate && !root.searching; Spring {} }
-    // A list changes height often; a spring re-kicked each time jitters.
-    Behavior on width { enabled: root.animate && root.searching; NumberAnimation { duration: 190; easing.type: Easing.OutCubic } }
-    Behavior on height { enabled: root.animate && root.searching; NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+    // One spring for both ways. Stiffer while a list is open, because that
+    // resizes often and a bouncy spring re-kicked each time jitters.
+    Behavior on width { enabled: root.animate; Spring { damping: root.searching ? 0.6 : 0.32 } }
+    Behavior on height { enabled: root.animate; Spring { damping: root.searching ? 0.6 : 0.32 } }
 
     // idle: a camera dot, so it reads as a notch
     Layer {
@@ -951,7 +955,7 @@ Item {
         id: rows
         x: 10; y: 56; width: parent.width - 20; height: parent.height - 62
         clip: true
-        model: root.results
+        model: root.listed
         currentIndex: root.picked
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: root.hurried || calm.running ? 0 : Style.duration(130)
@@ -1020,7 +1024,7 @@ Item {
           }
         }
       }
-      PlainText { x: 24; y: 54; visible: root.results.length === 0; color: root.dim; text: files.pending ? "Searching files…" : "Nothing found" }
+      PlainText { x: 24; y: 54; visible: root.listed.length === 0; color: root.dim; text: files.pending ? "Searching files…" : "Nothing found" }
     }
 
     Layer {
