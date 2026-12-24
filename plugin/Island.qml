@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import Quickshell.Hyprland
 import "Islands.js" as Islands
 import QtQuick.Shapes
@@ -134,6 +135,13 @@ Item {
     calm.restart()
     paged()
   }
+  // Rows are dealt in one after another when search opens or a page turns. One
+  // number drives them all, so rows rebuilt half way carry on where they were.
+  property real deal: 1
+  NumberAnimation { id: dealing; target: root; property: "deal"; from: 0; to: 1; duration: Style.duration(240) }
+  function dealRows() { if (animate) dealing.restart(); else settleRows() }
+  function settleRows() { dealing.stop(); deal = 1 }
+  onPaged: if (searching) { if (hurried) settleRows(); else dealRows() }
   Timer { id: calm; interval: 260; onTriggered: root.hurried = false }
   function back() {
     var parts = level.split(".")
@@ -182,7 +190,7 @@ Item {
   property string armed: ""
   property double armedAt: 0
   onPickedChanged: armed = ""
-  onQueryChanged: { picked = 0; armed = "" }
+  onQueryChanged: { picked = 0; armed = ""; settleRows() }
 
   // With nothing typed this is Omarchy's menu, level by level. Typing searches
   // everything below where you are; at the top that includes apps.
@@ -245,6 +253,7 @@ Item {
       level = next_
       return
     }
+    if (animate) launched.play(pill.x, pill.y, pill.width, pill.height, pill.radius)
     searching = false
     if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
     else if (result.file) Quickshell.execDetached(["xdg-open", result.file])
@@ -277,7 +286,21 @@ Item {
     flashTimer.interval = ms
     if (!what.kind || mode === "flash") flashTimer.start()
   }
-  onModeChanged: if (mode === "flash" && flash && flash.kind && !flashTimer.running) flashTimer.start()
+  onModeChanged: {
+    if (mode === "flash" && flash && flash.kind && !flashTimer.running) flashTimer.start()
+    Qt.callLater(sparkle)
+  }
+  onFlashChanged: Qt.callLater(sparkle)
+  onNoteChanged: Qt.callLater(sparkle)
+  // The edge lights up once for each notification or finished job, when it shows.
+  property var sparked: null
+  function sparkle() {
+    var what = mode === "notify" && note ? "note " + note.key
+      : mode === "flash" && flash && ["done", "alarm", "knock"].indexOf(flash.kind) >= 0 ? flash : null
+    if (!what || what === sparked) return
+    sparked = what
+    glow.play()
+  }
   function announce(icon, title, value, ms, kind) {
     if (!settled) return
     showFlash({ icon: icon, title: title, value: value === undefined ? -1 : value, kind: kind || "" }, ms || 1800)
@@ -699,11 +722,20 @@ Item {
   Timer { id: closeDelay; interval: 320; onTriggered: root.hovered = false }
 
   Timer { id: hush; interval: 500 }
-  onSearchingChanged: if (!searching) { hush.restart(); openDelay.stop(); closeDelay.stop(); hovered = false }
+  onSearchingChanged: {
+    if (searching) dealRows()
+    else { hush.restart(); openDelay.stop(); closeDelay.stop(); hovered = false }
+  }
 
   component Spring: SpringAnimation { spring: 4.2; damping: 0.32; epsilon: 0.3 }
   component Layer: Item {
+    id: sheet
     property bool active: false
+    // Out of focus while arriving or leaving. The effect exists only meanwhile.
+    property real soft: active ? 0 : 1
+    Behavior on soft { enabled: root.animate; NumberAnimation { duration: Style.duration(260); easing.type: Easing.OutCubic } }
+    layer.enabled: root.animate && visible && soft > 0.01
+    layer.effect: MultiEffect { autoPaddingEnabled: false; blurEnabled: true; blurMax: 24; blur: sheet.soft }
     anchors.fill: parent
     opacity: active ? 1 : 0
     scale: active ? 1 : 0.92
@@ -822,20 +854,34 @@ Item {
       NumberAnimation { target: pill; property: "shake"; to: 0; duration: 50 }
       PauseAnimation { duration: 180 }
     }
-    // A bouncy spring, or a plain glide for search, whose big list makes a
-    // spring overshoot. Whichever takes over starts from the current size.
+    // Grows like a drop: the side it is mostly growing on runs past the size
+    // and comes back once, the other follows. Search gets a plain glide, whose
+    // big list must not overshoot. Whichever takes over starts from the
+    // current size.
     function resize() {
       var w = root.size.width, h = root.size.height
-      if (!root.animate) { bounceW.stop(); bounceH.stop(); slideW.stop(); slideH.stop(); width = w; height = h; return }
+      if (!root.animate) { dropW.stop(); dropH.stop(); slideW.stop(); slideH.stop(); swell.stop(); bulge = 0; width = w; height = h; return }
       var glide = root.searching || glideDone.running
-      if (glide) { bounceW.stop(); bounceH.stop() } else { slideW.stop(); slideH.stop() }
-      head(glide ? slideW : bounceW, width, w)
-      head(glide ? slideH : bounceH, height, h)
+      if (glide) { dropW.stop(); dropH.stop() } else { slideW.stop(); slideH.stop() }
+      // Already on the way somewhere, or moving fast: no stretch.
+      var quick = root.hurried || dropW.running || dropH.running || slideW.running || slideH.running
+      var dw = w - width, dh = h - height
+      // In search only on opening, not each time typing lengthens the list.
+      if (!quick && (!glide || dw > 0) && dh > 40 && dh > dw / 2) swell.restart()
+      head(glide ? slideW : dropW, width, w, !quick && dw > 0 && dw >= dh)
+      head(glide ? slideH : dropH, height, h, !quick && dh > 0 && dh > dw)
     }
-    function head(motion, now, goal) {
+    function head(motion, now, goal, leads) {
       if (motion.running ? motion.to === goal : now === goal) return
       motion.stop()
       motion.to = goal
+      if (motion === dropW || motion === dropH) {
+        var grows = goal > now
+        motion.easing.type = leads ? Easing.OutBack : Easing.OutCubic
+        // a long way needs less, or the drop looks thrown
+        motion.easing.overshoot = goal - now > 200 ? 0.9 : 1.4
+        motion.duration = Style.duration(!grows ? 260 : leads ? 340 : 380)
+      }
       motion.start()
     }
     Component.onCompleted: { width = root.size.width; height = root.size.height }
@@ -845,11 +891,20 @@ Item {
       function onSearchingChanged() { if (!root.searching) glideDone.restart() }
     }
     Timer { id: glideDone; interval: 300 }
-    Spring { id: bounceW; target: pill; property: "width" }
-    Spring { id: bounceH; target: pill; property: "height" }
-    NumberAnimation { id: slideW; target: pill; property: "width"; duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic }
-    NumberAnimation { id: slideH; target: pill; property: "height"; duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic }
+    NumberAnimation { id: dropW; target: pill; property: "width" }
+    NumberAnimation { id: dropH; target: pill; property: "height" }
+    NumberAnimation { id: slideW; target: pill; property: "width"; duration: Style.duration(root.searching ? 200 : 160); easing.type: Easing.OutCubic }
+    NumberAnimation { id: slideH; target: pill; property: "height"; duration: Style.duration(root.searching ? 200 : 160); easing.type: Easing.OutCubic }
+    // The bottom hangs rounder for a moment while it falls open.
+    property real bulge: 0
+    SequentialAnimation {
+      id: swell
+      NumberAnimation { target: pill; property: "bulge"; to: 1; duration: Style.duration(130); easing.type: Easing.OutSine }
+      NumberAnimation { target: pill; property: "bulge"; to: 0; duration: Style.duration(260); easing.type: Easing.InOutSine }
+    }
     radius: Math.min(height / 2, 30)
+    bottomLeftRadius: Math.min(height / 2, radius + bulge * 16)
+    bottomRightRadius: bottomLeftRadius
     color: root.fill
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
@@ -1055,10 +1110,24 @@ Item {
           if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Left) && field.text === "" && root.level) { root.back(); e.accepted = true }
           else if (e.key === Qt.Key_Right && field.text === "" && row && row.folder) { root.run(row); e.accepted = true }
         }
-        Keys.onUpPressed: root.picked = Math.max(0, root.picked - 1)
-        Keys.onDownPressed: root.picked = Math.max(0, Math.min(root.results.length - 1, root.picked + 1))
-        Keys.onTabPressed: root.picked = (root.picked + 1) % Math.max(1, root.results.length)
+        Keys.onUpPressed: { root.settleRows(); root.picked = Math.max(0, root.picked - 1) }
+        Keys.onDownPressed: { root.settleRows(); root.picked = Math.max(0, Math.min(root.results.length - 1, root.picked + 1)) }
+        Keys.onTabPressed: { root.settleRows(); root.picked = (root.picked + 1) % Math.max(1, root.results.length) }
         PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: root.levelName ? "Search " + root.levelName : "Search, or do math" }
+      }
+      // behind the rows, clipped to the list
+      Item {
+        x: rows.x; y: rows.y; width: rows.width; height: rows.height
+        clip: true
+        MotionBar {
+          width: parent.width
+          color: "#2c2c2e"
+          visible: root.picked < root.listed.length
+          index: root.picked
+          list: root.listed
+          offset: rows.originY - rows.contentY
+          flourish: !root.hurried && !calm.running
+        }
       }
       ListView {
         id: rows
@@ -1067,39 +1136,21 @@ Item {
         model: root.listed
         currentIndex: root.picked
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: root.hurried || calm.running ? 0 : Style.duration(130)
-        highlightMoveVelocity: -1
-        // otherwise the bar grows to the row's width at 400 px a second
-        highlightResizeDuration: 0
-        highlightResizeVelocity: -1
-        highlight: Rectangle { radius: 14; color: "#2c2c2e" }
         // A new list resets the view's own index, so bind it again.
         onModelChanged: {
           currentIndex = Qt.binding(function() { return root.picked })
           positionViewAtIndex(root.picked, ListView.Contain)
         }
         onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
-        // A new level arrives from the side, unless you are already moving on.
-        transform: Translate { id: shift }
-        Connections {
-          target: root
-          function onPaged() {
-            slide.stop()
-            shift.x = 0
-            rows.opacity = 1
-            if (root.animate && !root.hurried) slide.start()
-          }
-        }
-        ParallelAnimation {
-          id: slide
-          NumberAnimation { target: shift; property: "x"; from: 16; to: 0; duration: 150; easing.type: Easing.OutCubic }
-          NumberAnimation { target: rows; property: "opacity"; from: 0.3; to: 1; duration: 150 }
-        }
         delegate: Item {
           id: line
           required property var modelData
           required property int index
           width: rows.width; height: 40
+          // Only the drawing moves in; the row is where it will be from the start.
+          readonly property real dealt: Math.max(0, Math.min(1, (root.deal * 240 - Math.min(8, index) * 16) / 112))
+          opacity: dealt * (2 - dealt)
+          transform: Translate { x: 14 * (1 - line.dealt) * (1 - line.dealt) }
           Glyph {
             x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !line.modelData.entry
             text: line.modelData.file ? (line.modelData.folder_ ? "󰉋" : "󰈔") : line.modelData.glyph || "󰃬"
@@ -1448,6 +1499,15 @@ Item {
       }
     }
   }
+
+  GlowSweep {
+    id: glow
+    x: pill.x - pad; y: pill.y - pad
+    width: pill.width + 2 * pad; height: pill.height + 2 * pad
+    corner: pill.radius
+    tint: root.accent
+  }
+  MotionRipple { id: launched; tint: root.accent }
 
   // Second activity, split off like iOS does.
   Rectangle {
