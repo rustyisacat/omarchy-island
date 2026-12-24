@@ -401,6 +401,8 @@ Item {
   // ---- notifications (sent here by the cloned Omarchy service) ----
   property var notes: []
   readonly property var note: notes.length ? notes[0] : null
+  property string openedNote: ""     // key of the one that was clicked open
+  readonly property bool noteOpen: !!note && openedNote === note.key
   function closeNote(open) {
     if (!note) return
     Quickshell.execDetached(["omarchy-shell", "-q", "notifications", open ? "islandOpen" : "islandClose",
@@ -410,8 +412,9 @@ Item {
   function plain(s, max) {
     return String(s || "").replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max)
   }
+  // opened, it waits half a minute after the pointer leaves
   Timer {
-    interval: root.note ? Math.max(2500, Math.min(9000, root.note.ms || 6000)) : 6000
+    interval: root.noteOpen ? 30000 : root.note ? Math.max(2500, Math.min(9000, root.note.ms || 6000)) : 6000
     running: root.mode === "notify" && !root.hovered
     onTriggered: root.closeNote(false)
   }
@@ -649,6 +652,8 @@ Item {
     function armedRow(): string { var t = root.searcher(); return t ? t.armed : "" }
     function go(level: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(""); t.level = level; return t.names() }
     function type(text: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(text); return t.names() }
+    // what a click on the notification does
+    function expand(): string { var t = Islands.list.find(function(i) { return !!i.note }); if (!t) return "none"; t.openedNote = t.note.key; return "ok" }
     function peek(open: string): string { root.forced = open === "true"; return "ok" }
     function hold(url: string): string { root.hold([url]); return "ok" }
     function unhold(url: string): string { root.setShelf(root.shelf.filter(function(u) { return u !== url })); return "ok" }
@@ -683,7 +688,7 @@ Item {
           return "ok"
         }
         var n = { key: String(p.key), app: root.plain(p.app, 40), title: root.plain(p.title, 80),
-                  body: root.plain(p.body, 200), image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
+                  body: root.plain(p.body, 200), full: String(p.body || "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").trim().slice(0, 4000), image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
         root.dropNote(n.key, t)
         var rest = t.notes.filter(function(x) { return x.key !== n.key })
         if (rest.length === t.notes.length && rest.length >= 8)
@@ -749,7 +754,7 @@ Item {
     case "drive": return Qt.size(400, 92)
     case "download": return Qt.size(270, small)
     case "shot": return Qt.size(400, 96)
-    case "notify": return Qt.size(400, 72)
+    case "notify": return noteOpen ? Qt.size(440, noteWords.y + Math.min(240, noteText.implicitHeight) + 56) : Qt.size(400, 72)
     case "claude": return Qt.size(220, small)
     case "flash": return Qt.size(flash.title ? 300 : 240, small)
     case "media": return Qt.size(singing ? 420 : 230, small)
@@ -769,7 +774,7 @@ Item {
   }
 
   Timer { id: openDelay; interval: 110; onTriggered: root.hovered = true }
-  Timer { id: closeDelay; interval: 320; onTriggered: root.hovered = false }
+  Timer { id: closeDelay; interval: 500; onTriggered: root.hovered = false }
 
   Timer { id: hush; interval: 500 }
   onSearchingChanged: {
@@ -836,6 +841,14 @@ Item {
     MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; onClicked: { if (glyph.motion !== "flip") glyph.play(); parent.pressed() } }
   }
 
+  // Handlers sit on the island and the bubble themselves: one underneath them
+  // loses the pointer as soon as it reaches a button, and the island shuts.
+  readonly property bool pointerOn: pillHover.hovered || bubbleHover.hovered
+  onPointerOnChanged: {
+    if (pointerOn) { closeDelay.stop(); if (!hush.running) openDelay.start() }
+    else { openDelay.stop(); closeDelay.restart() }
+  }
+
   // Input area: the island and its bubble.
   Item {
     id: hit
@@ -851,12 +864,6 @@ Item {
         if (drop.hasUrls) { root.hold(drop.urls); drop.accept(Qt.CopyAction) }
         root.dropping = false
         openDelay.stop(); root.hovered = true; closeDelay.restart()
-      }
-    }
-    HoverHandler {
-      onHoveredChanged: {
-        if (hovered) { closeDelay.stop(); if (!hush.running) openDelay.start() }
-        else { openDelay.stop(); closeDelay.restart() }
       }
     }
     WheelHandler {
@@ -959,6 +966,7 @@ Item {
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
     border.color: root.searching && root.armed ? "#ff453a" : root.edge
+    HoverHandler { id: pillHover; margin: 2 }
     // Clicks on blank space stay here instead of reaching what closes the panel.
     MouseArea { anchors.fill: parent; enabled: root.searching || root.settingsOpen }
 
@@ -1389,7 +1397,11 @@ Item {
       MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: function(m) { root.closeNote(m.button === Qt.LeftButton) }
+        // left click opens it up; right click throws it away
+        onClicked: function(m) {
+          if (m.button === Qt.RightButton) root.closeNote(false)
+          else if (!root.noteOpen) root.openedNote = root.note.key
+        }
       }
       ClippingRectangle {
         x: 16; y: 16; width: 40; height: 40; radius: 11; color: "#2c2c2e"
@@ -1404,8 +1416,37 @@ Item {
         }
       }
       PlainText { x: 68; y: 14; width: parent.width - 86; font.bold: true; text: root.note ? root.note.title : "" }
+      PlainText { x: 68; y: 36; width: parent.width - 86; visible: root.noteOpen; color: root.dim; font.pixelSize: Style.font.bodySmall; text: root.note ? root.note.app : "" }
+      Flickable {
+        id: noteWords
+        x: 16; y: 66; width: parent.width - 32; height: Math.min(240, noteText.implicitHeight)
+        visible: root.noteOpen
+        contentHeight: noteText.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        PlainText { id: noteText; width: noteWords.width; wrapMode: Text.Wrap; text: root.note ? root.note.full || root.note.body || root.note.app : "" }
+      }
+      Row {
+        visible: root.noteOpen
+        anchors.right: parent.right; anchors.rightMargin: 14
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 12
+        spacing: 8
+        Repeater {
+          model: ["Dismiss", "Open"]
+          Rectangle {
+            required property string modelData
+            width: 96; height: 30; radius: 15
+            color: modelData === "Open" ? root.accent : "#1c1c1e"
+            opacity: choose.containsMouse ? 0.85 : 1
+            scale: choose.pressed ? 0.95 : 1
+            PlainText { anchors.centerIn: parent; text: parent.modelData; font.pixelSize: Style.font.bodySmall }
+            MouseArea { id: choose; anchors.fill: parent; hoverEnabled: true; onClicked: root.closeNote(parent.modelData === "Open") }
+          }
+        }
+      }
       PlainText {
         x: 68; y: 34; width: parent.width - 86; height: 32
+        visible: !root.noteOpen
         verticalAlignment: Text.AlignTop; wrapMode: Text.Wrap; maximumLineCount: 2
         color: root.dim; font.pixelSize: Style.font.bodySmall
         text: root.note ? root.note.body || root.note.app : ""
@@ -1595,6 +1636,7 @@ Item {
     border.width: 1
     border.color: root.edge
     visible: sep > 0.02
+    HoverHandler { id: bubbleHover; margin: 4 }
     Arrow { anchors.centerIn: parent; visible: root.secondary === "download"; running: visible && bubble.visible; tint: root.accent }
     ClaudeStar { anchors.centerIn: parent; size: 14; visible: root.secondary === "claude"; busy: visible && bubble.visible; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)) }
     TimerRing { anchors.centerIn: parent; visible: root.secondary === "timer"; opacity: Math.max(0, Math.min(1, bubble.sep * 2 - 1)); remaining: root.timerLength > 0 ? (root.timerEnd - root.now) / root.timerLength : 0 }
