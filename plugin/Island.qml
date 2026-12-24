@@ -118,12 +118,20 @@ Item {
 
   MenuEntries { id: menu }
 
-  // Apps and Omarchy menu entries together; on an equal match the app wins.
-  readonly property var results: {
-    if (!searching) return []
-    var q = query.trim().toLowerCase()
-    var sum = calculate(query.trim())
-    if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }]
+  // Which menu the list is showing; "" is the top.
+  property string level: ""
+  readonly property string levelName: level && menu.all[level] ? String(menu.all[level].label) : ""
+  onLevelChanged: picked = 0
+  function back() {
+    var parts = level.split(".")
+    var left = level
+    parts.pop()
+    level = parts.join(".")
+    var rows = results
+    for (var i = 0; i < rows.length; i++) if (rows[i].menu === left) picked = i
+  }
+
+  function appRows(q) {
     var apps = DesktopEntries.applications.values
     var found = []
     for (var i = 0; i < apps.length; i++) {
@@ -132,30 +140,50 @@ Item {
       var s = q ? score(a, q) : 1
       if (s) found.push({ entry: a, name: a.name, detail: a.genericName || "", rank: s * 1000 + Math.min(999, uses[a.id] || 0) + 0.5 })
     }
-    if (q.length > 1) {
-      for (var j = 0; j < menu.list.length; j++) {
-        var m = menu.list[j]
-        var label = m.name.toLowerCase()
-        var t = label.indexOf(q) === 0 ? 4 : label.indexOf(" " + q) >= 0 ? 3 : label.indexOf(q) >= 0 ? 2
-          : (m.words + " " + label).indexOf(q) >= 0 ? 1 : 0
-        if (t) found.push({ menu: m.id, glyph: m.icon, name: m.name, detail: m.path || "Omarchy", rank: t * 1000 + Math.min(999, uses["menu:" + m.id] || 0) })
-      }
+    return found
+  }
+  function byRank(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) }
+
+  // With nothing typed this is Omarchy's menu, level by level. Typing searches
+  // everything below where you are; at the top that includes apps.
+  readonly property var results: {
+    if (!searching) return []
+    var q = query.trim().toLowerCase()
+    var sum = calculate(query.trim())
+    if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }]
+    if (level === "apps") return appRows(q).sort(byRank)
+    if (!q) return menu.children(level).map(function(m) { m.detail = ""; return m })
+    var found = level ? [] : appRows(q)
+    var entries = menu.under(level)
+    for (var j = 0; j < entries.length; j++) {
+      var m = entries[j]
+      var label = m.name.toLowerCase()
+      var t = label.indexOf(q) === 0 ? 4 : label.indexOf(" " + q) >= 0 ? 3 : label.indexOf(q) >= 0 ? 2
+        : (m.words + " " + label).indexOf(q) >= 0 ? 1 : 0
+      if (!t) continue
+      m.detail = m.path || "Omarchy"
+      m.rank = t * 1000 + Math.min(999, uses["menu:" + m.menu] || 0)
+      found.push(m)
     }
-    found.sort(function(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) })
-    // With nothing typed, the last row is the way into the whole menu.
-    if (!q) return found.slice(0, 5).concat([{ menu: "root", glyph: "󰍜", name: "Omarchy menu", detail: "Everything else" }])
-    return found.slice(0, 6)
+    return found.sort(byRank).slice(0, 30)
   }
 
   function openSearch() {
     try { uses = JSON.parse(usesFile.text()) || {} } catch (e) {}
     query = ""
+    level = ""
     menu.check()
     pointerAt = null
     searching = true
   }
   function run(result) {
     if (!result) return
+    if (result.folder) {
+      var next_ = result.target
+      field.text = ""
+      level = next_
+      return
+    }
     if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
     else {
       var id = result.menu ? "menu:" + result.menu : result.entry.id
@@ -438,6 +466,7 @@ Item {
       if (root.searching) root.searching = false; else root.openSearch()
       return "ok"
     }
+    function go(level: string): string { if (root.searching) { field.text = ""; root.level = level } return root.results.map(function(r) { return r.name }).join(" | ") }
     function type(text: string): string { if (root.searching) field.text = text; return root.results.map(function(r) { return r.name }).join(" | ") }
     function peek(open: string): string { root.forced = open === "true"; return "ok" }
     function hold(url: string): string { root.hold([url]); return "ok" }
@@ -516,7 +545,7 @@ Item {
   readonly property var size: {
     switch (mode) {
     case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
-    case "search": return Qt.size(440, 56 + (results.length ? results.length * 40 + 8 : query ? 36 : 0))
+    case "search": return Qt.size(440, 56 + (results.length ? Math.min(9, results.length) * 40 + 8 : 36))
     case "settings": return Qt.size(420, 340)
     case "battery": return Qt.size(380, 92)
     case "drive": return Qt.size(400, 92)
@@ -834,7 +863,8 @@ Item {
       onActiveChanged: if (active) { field.text = ""; field.forceActiveFocus() }
       Glyph {
         id: lens
-        x: 18; y: 18; text: "󰍉"; font.pixelSize: 18; color: root.accent
+        x: 18; y: 18; text: root.level ? "󰁍" : "󰍉"; font.pixelSize: 18; color: root.accent
+        MouseArea { anchors.fill: parent; anchors.margins: -8; enabled: root.level !== ""; onClicked: root.back() }
         transform: Translate { id: peer }
         // leans towards what you type
         Connections { target: field; function onTextChanged() { if (root.animate) look.restart() } }
@@ -862,52 +892,68 @@ Item {
         verticalAlignment: TextInput.AlignVCenter
         onTextChanged: root.query = text
         onAccepted: root.run(root.results[root.picked])
-        Keys.onEscapePressed: root.searching = false
+        Keys.onEscapePressed: if (root.level) root.back(); else root.searching = false
+        // Backspace or Left in an empty box steps out; Right steps in.
+        Keys.onPressed: function(e) {
+          var row = root.results[root.picked]
+          if ((e.key === Qt.Key_Backspace || e.key === Qt.Key_Left) && field.text === "" && root.level) { root.back(); e.accepted = true }
+          else if (e.key === Qt.Key_Right && field.text === "" && row && row.folder) { root.run(row); e.accepted = true }
+        }
         Keys.onUpPressed: root.picked = Math.max(0, root.picked - 1)
         Keys.onDownPressed: root.picked = Math.min(root.results.length - 1, root.picked + 1)
         Keys.onTabPressed: root.picked = (root.picked + 1) % Math.max(1, root.results.length)
-        PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: "Search apps, settings, or do math" }
+        PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: root.levelName ? "Search " + root.levelName : "Search, or do math" }
       }
-      // The highlight slides between rows.
-      Rectangle {
-        visible: root.results.length > 0
-        x: 10; width: parent.width - 20; height: 38; radius: 14
-        y: 56 + root.picked * 40
-        color: "#2c2c2e"
-        Behavior on y { enabled: root.animate; NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-      }
-      Repeater {
+      ListView {
+        id: rows
+        x: 10; y: 56; width: parent.width - 20; height: parent.height - 62
+        clip: true
         model: root.results
-        Item {
+        currentIndex: root.picked
+        boundsBehavior: Flickable.StopAtBounds
+        highlightMoveDuration: Style.duration(130)
+        highlightMoveVelocity: -1
+        highlight: Rectangle { radius: 14; color: "#2c2c2e" }
+        onModelChanged: { positionViewAtIndex(root.picked, ListView.Contain); if (root.animate) slide.restart() }
+        onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+        // a new level arrives from the side
+        NumberAnimation { id: slide; target: rows.contentItem; property: "x"; from: 22; to: 0; duration: 180; easing.type: Easing.OutCubic }
+        delegate: Item {
+          id: line
           required property var modelData
           required property int index
-          x: 10; y: 56 + index * 40; width: parent.width - 20; height: 38
-          Glyph { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !parent.modelData.entry; text: parent.modelData.glyph || "󰃬"; font.pixelSize: 18; color: root.accent }
+          width: rows.width; height: 40
+          Glyph {
+            x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; visible: !line.modelData.entry
+            text: line.modelData.glyph || "󰃬"; font.pixelSize: 18; color: root.accent
+            font.family: line.modelData.font || Style.font.family
+          }
           Image {
             x: 14; anchors.verticalCenter: parent.verticalCenter; width: 24; height: 24
             sourceSize: Qt.size(48, 48); asynchronous: true
-            source: parent.modelData.entry ? Quickshell.iconPath(parent.modelData.entry.icon, "application-x-executable") : ""
+            source: line.modelData.entry ? Quickshell.iconPath(line.modelData.entry.icon, "application-x-executable") : ""
           }
-          PlainText { x: 50; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.55; text: parent.modelData.name }
+          PlainText { x: 50; anchors.verticalCenter: parent.verticalCenter; width: parent.width * 0.55; text: line.modelData.name }
           PlainText {
-            anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right; anchors.rightMargin: line.modelData.folder ? 30 : 14; anchors.verticalCenter: parent.verticalCenter
             width: parent.width * 0.3; horizontalAlignment: Text.AlignRight
-            color: root.dim; font.pixelSize: Style.font.bodySmall; text: parent.modelData.detail
+            color: root.dim; font.pixelSize: Style.font.bodySmall; text: line.modelData.detail || ""
           }
+          PlainText { anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter; visible: !!line.modelData.folder; color: root.dim; text: "›"; font.pixelSize: 18 }
           MouseArea {
             anchors.fill: parent
             hoverEnabled: true
             // A row appearing under a resting pointer must not take the highlight.
             onPositionChanged: function(m) {
               var p = mapToItem(root, m.x, m.y)
-              if (root.pointerAt && (Math.abs(p.x - root.pointerAt.x) > 2 || Math.abs(p.y - root.pointerAt.y) > 2)) root.picked = parent.index
+              if (root.pointerAt && (Math.abs(p.x - root.pointerAt.x) > 2 || Math.abs(p.y - root.pointerAt.y) > 2)) root.picked = line.index
               root.pointerAt = p
             }
-            onClicked: root.run(parent.modelData)
+            onClicked: root.run(line.modelData)
           }
         }
       }
-      PlainText { x: 24; y: 54; visible: root.query !== "" && root.results.length === 0; color: root.dim; text: "Nothing found" }
+      PlainText { x: 24; y: 54; visible: root.results.length === 0; color: root.dim; text: "Nothing found" }
     }
 
     Layer {
