@@ -20,7 +20,7 @@ Item {
   function look() {
     if (query.length < 3 || finder.running) return
     finder.asked = query
-    finder.command = ["timeout", "3", "fd", "--ignore-case", "--fixed-strings", "--max-results", "60",
+    finder.command = ["timeout", "3", "fd", "--ignore-case", "--fixed-strings", "--max-results", "1000",
       "-E", "node_modules", "-E", "Android", "--", query, home]
     finder.running = true
   }

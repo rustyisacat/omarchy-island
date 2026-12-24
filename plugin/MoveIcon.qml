@@ -16,9 +16,13 @@ PlainText {
   property var trigger
   horizontalAlignment: Text.AlignHCenter
   onTriggerChanged: play()
+  // A popup changes its icon just before it becomes visible; play it then.
+  property double owed: 0
+  onVisibleChanged: if (visible && Date.now() - owed < 500) { owed = 0; play() }
 
   function play() {
-    if (Style.duration(1) === 0 || !visible) return
+    if (Style.duration(1) === 0) return
+    if (!visible) { owed = Date.now(); return }
     var all = { recoil: recoil, shake: shake, flare: flare, drop: drop, pop: pop, left: lunge, right: lunge, flip: flip, hop: hop }
     var a = all[motion] || pop
     a.restart()

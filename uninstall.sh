@@ -9,7 +9,7 @@ for m in "$plugins"/*/manifest.json; do
   [[ -f $m ]] || continue
   dir=$(dirname "$m")
   [[ $(jq -r '.omarchy.clonedFrom // empty' "$m") =~ ^omarchy\.(notifications|osd|lock)$ ]] || continue
-  grep -rqi island "$dir" --include='*.qml' || continue
+  grep -rqE 'islandSender|LockIsland' "$dir" --include='*.qml' || continue
   omarchy plugin remove "$(basename "$dir")" --yes
 done
 

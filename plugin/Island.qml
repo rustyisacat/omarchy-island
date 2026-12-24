@@ -1,4 +1,6 @@
 import QtQuick
+import Quickshell.Hyprland
+import "Islands.js" as Islands
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
@@ -32,7 +34,11 @@ Item {
     path: Quickshell.env("HOME") + "/.local/state/island-settings.json"
     blockLoading: true
     printErrors: false
-    Component.onCompleted: {
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: apply()
+    Component.onCompleted: apply()
+    function apply() {
       try {
         var d = JSON.parse(text())
         if (Array.isArray(d.disable)) root.chosen = d.disable
@@ -40,7 +46,7 @@ Item {
       } catch (e) {}
     }
   }
-  function save() { settingsFile.setText(JSON.stringify({ disable: disabled, theme: theme })) }
+  function save() { settingsFile.setText(JSON.stringify(chosen ? { disable: chosen, theme: theme } : { theme: theme })) }
   function flip(feature) {
     var next = disabled.filter(function(f) { return f !== feature })
     if (next.length === disabled.length) next.push(feature)
@@ -99,7 +105,7 @@ Item {
   // Only digits and arithmetic ever reach the evaluator.
   function calculate(text) {
     var e = text.replace(/^=/, "").replace(/x/g, "*").replace(/,/g, "").trim()
-    if (!/^[0-9+\-*\/().%^ ]+$/.test(e) || !/[0-9]\s*[)]*\s*[+\-*\/%^]|^=/.test(text + " ")) return ""
+    if (!/^[0-9+\-*\/().%^ ]+$/.test(e) || !(/^=/.test(text) || /[0-9]\s*[)]*\s*[+\-*\/%^]/.test(e))) return ""
     try {
       var v = Function('"use strict"; return (' + e.replace(/\^/g, "**") + ")")()
       return typeof v === "number" && isFinite(v) ? String(Math.round(v * 1e10) / 1e10) : ""
@@ -152,13 +158,23 @@ Item {
   // What the list draws. It holds still while the island closes, so the rows
   // fade out with it instead of vanishing first.
   property var listed: []
-  onResultsChanged: if (searching) listed = results
+  property string listedFor: ""
+  function keyOf(r) { return r ? String(r.menu || r.file || (r.entry && r.entry.id) || r.web || r.calc) : "" }
+  // When rows arrive late for the same question, stay on the row you were on.
+  onResultsChanged: {
+    if (!searching) return
+    var context = level + "\n" + query
+    var was = context === listedFor ? keyOf(listed[picked]) : ""
+    listedFor = context
+    listed = results
+    for (var i = 0; was && i < listed.length; i++) if (keyOf(listed[i]) === was) { picked = i; break }
+  }
 
   function byRank(x, y) { return y.rank - x.rank || x.name.localeCompare(y.name) }
 
   Files {
     id: files
-    query: root.searching && root.level === "" && root.calculate(root.query.trim()) === "" ? root.query.trim() : ""
+    query: root.searching && root.level === "" ? root.query.trim() : ""
   }
 
   // Power actions that lose your work take a second Enter.
@@ -174,7 +190,7 @@ Item {
     if (!searching) return []
     var q = query.trim().toLowerCase()
     var sum = calculate(query.trim())
-    if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }]
+    if (sum !== "") return [{ calc: sum, name: sum, detail: "Enter to copy" }].concat(level === "" && files.answered === query.trim() ? files.found : [])
     if (level === "apps") return appRows(q).sort(byRank)
     if (!q) return menu.children(level).map(function(m) { m.detail = ""; return m })
     var found = level ? [] : appRows(q)
@@ -192,7 +208,9 @@ Item {
     var out = found.sort(byRank).slice(0, 30)
     if (level !== "") return out
     // Files come after apps and settings; the web only when nothing else matched.
+    // Until the new answer is in, keep the rows that still match.
     if (files.answered === query.trim()) out = out.concat(files.found)
+    else if (q.length >= 3) out = out.concat(files.found.filter(function(f) { return f.name.toLowerCase().indexOf(q) >= 0 }))
     if (!out.length && !files.pending) out = [{ web: query.trim(), glyph: "󰖟", name: "Search the web", detail: query.trim() }]
     return out
   }
@@ -202,9 +220,11 @@ Item {
     query = ""
     armed = ""
     level = ""
-    menu.check()
+    listedFor = "new"
+    menu.checkSoon(260)
     pointerAt = null
     picked = 0
+    settingsOpen = false
     searching = true
   }
   function run(result) {
@@ -216,8 +236,8 @@ Item {
         shaker.restart()
         return
       }
-      // A held or bounced Enter is not a second press.
-      if (Date.now() - armedAt < 400) return
+      // Quick repeats are not a second press; each one restarts the wait.
+      if (Date.now() - armedAt < 600) { armedAt = Date.now(); return }
     }
     if (result.folder) {
       var next_ = result.target
@@ -225,6 +245,7 @@ Item {
       level = next_
       return
     }
+    searching = false
     if (result.calc !== undefined) Quickshell.execDetached(["wl-copy", "--", result.calc])
     else if (result.file) Quickshell.execDetached(["xdg-open", result.file])
     else if (result.web) Quickshell.execDetached(["xdg-open",
@@ -238,21 +259,29 @@ Item {
       usesFile.setText(JSON.stringify(next))
       if (result.menu) Quickshell.execDetached(["omarchy-menu", "summon", result.menu])
       else Quickshell.execDetached(["uwsm-app", "--", "gtk-launch", "--", id + ".desktop"])
+      // it may have changed a tick or hidden a row
+      if (result.menu) menu.checkSoon(2500)
     }
-    searching = false
   }
 
   // ---- short announcements (volume, power, bluetooth, finished jobs) ----
   property var flash: null
   property bool settled: false
-  Timer { interval: 1500; running: true; onTriggered: root.settled = true }
-  Timer { id: flashTimer; onTriggered: root.flash = null }
+  Timer { interval: 1500; running: true; onTriggered: { root.settled = true; root.checkBattery() } }
+  // "Done" and alarms wait until they can be seen; volume and the like just expire.
+  Timer { id: flashTimer; running: false; onTriggered: root.flash = null }
+  readonly property bool canFlash: !(searching || settingsOpen || dropping || draggingOut || shotShown || warnAt || card || note || open)
+  function showFlash(what, ms) {
+    flash = what
+    flashTimer.stop()
+    flashTimer.interval = ms
+    if (!what.kind || mode === "flash") flashTimer.start()
+  }
+  onModeChanged: if (mode === "flash" && flash && flash.kind && !flashTimer.running) flashTimer.start()
   function announce(icon, title, value, ms, kind) {
     if (!settled) return
-    flash = { icon: icon, title: title, value: value === undefined ? -1 : value, kind: kind || "" }
+    showFlash({ icon: icon, title: title, value: value === undefined ? -1 : value, kind: kind || "" }, ms || 1800)
     if (kind === "alarm") shaker.restart()
-    flashTimer.interval = ms || 1800
-    flashTimer.restart()
   }
 
   readonly property var sink: Pipewire.defaultAudioSink
@@ -270,7 +299,8 @@ Item {
   }
 
   readonly property var battery: UPower.displayDevice
-  readonly property int charge: battery ? Math.round(battery.percentage * 100) : 0
+  readonly property bool hasBattery: !!battery && battery.isPresent
+  readonly property int charge: hasBattery ? Math.round(battery.percentage * 100) : 0
   Connections {
     target: UPower
     function onOnBatteryChanged() {
@@ -317,7 +347,7 @@ Item {
   }
   Timer {
     interval: root.note ? Math.max(2500, Math.min(9000, root.note.ms || 6000)) : 6000
-    running: !!root.note && !root.hovered
+    running: root.mode === "notify" && !root.hovered
     onTriggered: root.closeNote(false)
   }
 
@@ -329,9 +359,9 @@ Item {
     shot.editArgv = editArgv
     shotShown = true
     shot.arrive()
-    shotTimer.restart()
+    if (shotTimer.running) shotTimer.restart()
   }
-  Timer { id: shotTimer; interval: 7000; running: false; onTriggered: if (root.hovered || shot.dragging) restart(); else root.shotShown = false }
+  Timer { id: shotTimer; interval: 7000; running: root.mode === "shot" && !root.hovered && !shot.dragging; onTriggered: root.shotShown = false }
 
   Privacy {
     id: privacy
@@ -344,6 +374,7 @@ Item {
     player: root.player
     enabled_: root.on("lyrics") && root.on("media")
     players: root.widget ? root.widget.setting("lyricsPlayers", ["spotify"]) : []
+    shown: root.mode === "media" || root.mode === "expanded"
   }
   readonly property bool singing: lyrics.available && playing
 
@@ -360,8 +391,8 @@ Item {
     warned = step
     warn(charge)
   }
-  function warn(percent) { warnAt = percent; batteryTimer.restart() }
-  Timer { id: batteryTimer; interval: 10000; onTriggered: if (root.hovered) restart(); else root.warnAt = 0 }
+  function warn(percent) { warnAt = percent; if (batteryTimer.running) batteryTimer.restart() }
+  Timer { id: batteryTimer; interval: 10000; running: root.mode === "battery" && !root.hovered; onTriggered: root.warnAt = 0 }
 
   // ---- downloads ----
   Downloads {
@@ -381,7 +412,7 @@ Item {
     onPlugged: function(drive) {
       if (!root.on("drives")) return
       root.card = drive
-      cardTimer.restart()
+      if (cardTimer.running) cardTimer.restart()
     }
     onEjected: function(name, ok) {
       root.card = null
@@ -390,7 +421,8 @@ Item {
     }
   }
   property var card: null
-  Timer { id: cardTimer; interval: 8000; onTriggered: if (root.hovered) restart(); else root.card = null }
+  onDriveListChanged: if (card && !drives.drives.some(function(d) { return d.path === root.card.path })) card = null
+  Timer { id: cardTimer; interval: 8000; running: root.mode === "drive" && !root.hovered; onTriggered: root.card = null }
   readonly property var driveList: on("drives") ? drives.drives : []
 
   // ---- Claude Code sessions (sent here by claude-hook) ----
@@ -427,11 +459,21 @@ Item {
     path: Quickshell.env("HOME") + "/.local/state/island-shelf.json"
     blockLoading: true
     printErrors: false
+    watchChanges: true
+    onFileChanged: reload()
+    onLoaded: {
+      try { var saved = JSON.parse(text()); if (Array.isArray(saved)) root.shelf = saved.filter(root.shelfable).slice(0, 6) } catch (e) {}
+    }
   }
   Component.onCompleted: {
+    Islands.add(root)
+    try {
+      var t = JSON.parse(timerFile.text())
+      if (t.end > Date.now()) { timerLength = t.length || t.end - Date.now(); timerEnd = t.end }
+    } catch (e) {}
     try {
       var saved = JSON.parse(shelfFile.text())
-      if (Array.isArray(saved)) shelf = saved.filter(root.shelfable).slice(0, 8)
+      if (Array.isArray(saved)) shelf = saved.filter(root.shelfable).slice(0, 6)
     } catch (e) {}
   }
   function shelfable(url) { return /^(file|https?):\/\//.test(String(url)) }
@@ -443,7 +485,7 @@ Item {
       var u = String(urls[i]).trim()
       if (shelfable(u) && list.indexOf(u) < 0) list.unshift(u)
     }
-    setShelf(list.slice(0, 8))
+    setShelf(list.slice(0, 6))
   }
   function nameOf(url) {
     var last = String(url).replace(/\/+$/, "").split("/").pop()
@@ -472,9 +514,9 @@ Item {
     now = Date.now()
     timerLength = s * 1000
     timerEnd = s > 0 ? now + s * 1000 : 0
-    timerFile.setText(JSON.stringify({ end: timerEnd }))
+    timerFile.setText(JSON.stringify({ end: timerEnd, length: timerLength }))
   }
-  FileView { id: timerFile; path: Quickshell.env("HOME") + "/.local/state/island-timer.json"; printErrors: false }
+  FileView { id: timerFile; path: Quickshell.env("HOME") + "/.local/state/island-timer.json"; blockLoading: true; printErrors: false }
   function clock(ms) {
     var s = Math.max(0, Math.round(ms / 1000))
     var m = Math.floor(s / 60)
@@ -482,6 +524,26 @@ Item {
     var pad = function(n) { return n < 10 ? "0" + n : String(n) }
     return h ? h + ":" + pad(m % 60) + ":" + pad(s % 60) : m + ":" + pad(s % 60)
   }
+
+  readonly property string screenName: widget && widget.hostWindow && widget.hostWindow.screen ? widget.hostWindow.screen.name : ""
+  Component.onDestruction: Islands.remove(root)
+  // The island on the focused monitor, or this one.
+  function here() {
+    var name = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
+    for (var i = 0; i < Islands.list.length; i++) if (Islands.list[i].screenName === name) return Islands.list[i]
+    return root
+  }
+  function searcher() {
+    for (var i = 0; i < Islands.list.length; i++) if (Islands.list[i].searching) return Islands.list[i]
+    return null
+  }
+  function setQuery(text) { field.text = text }
+  function names() { return results.map(function(r) { return r.name }).join(" | ") }
+  function dropNote(key, except) {
+    Islands.list.forEach(function(i) { if (i !== except) i.notes = i.notes.filter(function(n) { return n.key !== key }) })
+  }
+
+  FileView { id: incoming; blockLoading: true; printErrors: false }
 
   ShellIpc {
     target: "island"
@@ -499,21 +561,25 @@ Item {
     // Shows the low battery card, to see what it looks like.
     function lowBattery(percent: string): string { root.warn(Math.max(1, Math.min(100, Number(percent) || 9))); return "ok" }
     function settings(): string {
-      if (!root.widget || !root.widget.usable) return "no"
-      root.searching = false
-      root.settingsOpen = !root.settingsOpen
+      var t = root.here()
+      if (!t.widget || !t.widget.usable) return "no"
+      t.searching = false
+      t.settingsOpen = !t.settingsOpen
       return "ok"
     }
     function theme(name: string): string { if (["black", "glass", "theme"].indexOf(name) < 0) return "black, glass or theme"; root.look(name); return "ok" }
     function lyric(): string { return lyrics.available ? lyrics.index + "/" + lyrics.lines.length : "none" }
     function search(): string {
-      if (!root.widget || !root.widget.searchable || !root.on("search")) return "no"
-      if (root.searching) root.searching = false; else root.openSearch()
+      var open = root.searcher()
+      if (open) { open.searching = false; return "ok" }
+      var t = root.here()
+      if (!t.widget || !t.widget.searchable || !t.on("search")) return "no"
+      t.openSearch()
       return "ok"
     }
-    function armedRow(): string { return root.armed }
-    function go(level: string): string { if (root.searching) { field.text = ""; root.level = level } return root.results.map(function(r) { return r.name }).join(" | ") }
-    function type(text: string): string { if (root.searching) field.text = text; return root.results.map(function(r) { return r.name }).join(" | ") }
+    function armedRow(): string { var t = root.searcher(); return t ? t.armed : "" }
+    function go(level: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(""); t.level = level; return t.names() }
+    function type(text: string): string { var t = root.searcher(); if (!t) return ""; t.setQuery(text); return t.names() }
     function peek(open: string): string { root.forced = open === "true"; return "ok" }
     function hold(url: string): string { root.hold([url]); return "ok" }
     function unhold(url: string): string { root.setShelf(root.shelf.filter(function(u) { return u !== url })); return "ok" }
@@ -524,36 +590,49 @@ Item {
       } catch (e) { return "bad" }
       return "ok"
     }
+    function notifyFile(path: string): string {
+      if (path.indexOf(Quickshell.env("XDG_RUNTIME_DIR") + "/island-note.") !== 0) return "no"
+      incoming.path = path
+      incoming.reload()
+      incoming.waitForJob()
+      return notify(incoming.text())
+    }
     // "ok" means the island took it; anything else and the sender shows its own popup.
     function notify(payload: string): string {
-      if (!root.widget || !root.widget.usable) return "no"
+      var t = root.here()
+      if (!t.widget || !t.widget.usable) return "no"
       try {
         var p = JSON.parse(payload)
         if (!root.on(p.shot ? "screenshots" : "notifications")) return "no"
-        if (p.app === "udiskie" && root.on("drives")) {
+        if (p.app === "udiskie" && root.on("drives") && !/fail|error|unable|could not|denied/i.test(p.title + " " + p.body)) {
           Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
           return "ok"
         }
         if (p.shot) {
           Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", String(p.key), ""])
-          root.showShot(String(p.shot), Array.isArray(p.edit) ? p.edit.map(String) : [])
+          t.showShot(String(p.shot), Array.isArray(p.edit) ? p.edit.map(String) : [])
           return "ok"
         }
         var n = { key: String(p.key), app: root.plain(p.app, 40), title: root.plain(p.title, 80),
                   body: root.plain(p.body, 200), image: String(p.image || ""), glyph: String(p.glyph || ""), ms: Number(p.ms) || 0 }
-        var rest = root.notes.filter(function(x) { return x.key !== n.key })
-        root.notes = rest.length === root.notes.length ? rest.concat([n]).slice(-8)
-          : root.notes.map(function(x) { return x.key === n.key ? n : x })
+        root.dropNote(n.key, t)
+        var rest = t.notes.filter(function(x) { return x.key !== n.key })
+        if (rest.length === t.notes.length && rest.length >= 8)
+          Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "islandClose", rest[0].key, ""])
+        t.notes = rest.length === t.notes.length ? rest.concat([n]).slice(-8)
+          : t.notes.map(function(x) { return x.key === n.key ? n : x })
       } catch (e) { return "bad" }
       return "ok"
     }
+    // Sent when Omarchy dismisses a notification or its sender withdraws it.
+    function dismiss(key: string): string { root.dropNote(key, null); return "ok" }
     function osd(payload: string): string {
-      if (!root.widget || !root.widget.usable || !root.on("popups")) return "no"
+      var t = root.here()
+      // "no" leaves the popup to Omarchy, so it is never swallowed.
+      if (!t.widget || !t.widget.usable || !t.on("popups") || !t.canFlash) return "no"
       try {
         var p = JSON.parse(payload)
-        root.flash = { icon: String(p.icon || ""), title: root.plain(p.message, 60), value: p.value >= 0 ? Number(p.value) : -1, kind: "", key: String(p.key || "") }
-        flashTimer.interval = p.ms > 0 ? p.ms : 1600
-        flashTimer.restart()
+        t.showFlash({ icon: String(p.icon || ""), title: root.plain(p.message, 60), value: p.value >= 0 ? Number(p.value) : -1, kind: "", key: String(p.key || "") }, p.ms > 0 ? p.ms : 1600)
       } catch (e) { return "bad" }
       return "ok"
     }
@@ -591,7 +670,7 @@ Item {
   readonly property var size: {
     switch (mode) {
     case "expanded": return Qt.size(hasMedia || shelfHeight ? 380 : 340, baseHeight + claudeHeight + driveHeight + shelfHeight)
-    case "search": return Qt.size(440, 56 + (results.length ? Math.min(9, results.length) * 40 + 8 : 36))
+    case "search": return Qt.size(440, 56 + (results.length ? Math.min(9, results.length) * 40 + 8 : 48))
     case "settings": return Qt.size(420, 340)
     case "battery": return Qt.size(380, 92)
     case "drive": return Qt.size(400, 92)
@@ -699,6 +778,7 @@ Item {
       }
     }
     WheelHandler {
+      enabled: !root.searching && !root.settingsOpen
       onWheel: function(event) {
         if (root.sink && root.sink.audio && event.angleDelta.y !== 0)
           root.sink.audio.volume = Math.max(0, Math.min(1, root.sink.audio.volume + (event.angleDelta.y > 0 ? 0.05 : -0.05)))
@@ -742,33 +822,40 @@ Item {
       NumberAnimation { target: pill; property: "shake"; to: 0; duration: 50 }
       PauseAnimation { duration: 180 }
     }
-    // Two ways to the same size: a bouncy spring, and a plain glide for search,
-    // whose big list makes a spring overshoot and come back. Search keeps the
-    // glide until its closing has finished.
-    property bool listing: false
-    property real springW: root.size.width
-    property real springH: root.size.height
-    property real glideW: root.size.width
-    property real glideH: root.size.height
-    width: listing ? glideW : springW
-    height: listing ? glideH : springH
+    // A bouncy spring, or a plain glide for search, whose big list makes a
+    // spring overshoot. Whichever takes over starts from the current size.
+    function resize() {
+      var w = root.size.width, h = root.size.height
+      if (!root.animate) { bounceW.stop(); bounceH.stop(); slideW.stop(); slideH.stop(); width = w; height = h; return }
+      var glide = root.searching || glideDone.running
+      if (glide) { bounceW.stop(); bounceH.stop() } else { slideW.stop(); slideH.stop() }
+      head(glide ? slideW : bounceW, width, w)
+      head(glide ? slideH : bounceH, height, h)
+    }
+    function head(motion, now, goal) {
+      if (motion.running ? motion.to === goal : now === goal) return
+      motion.stop()
+      motion.to = goal
+      motion.start()
+    }
+    Component.onCompleted: { width = root.size.width; height = root.size.height }
     Connections {
       target: root
-      function onSearchingChanged() {
-        if (root.searching) { settled.stop(); pill.listing = true }
-        else settled.restart()
-      }
+      function onSizeChanged() { Qt.callLater(pill.resize) }
+      function onSearchingChanged() { if (!root.searching) glideDone.restart() }
     }
-    Timer { id: settled; interval: 300; onTriggered: pill.listing = false }
+    Timer { id: glideDone; interval: 300 }
+    Spring { id: bounceW; target: pill; property: "width" }
+    Spring { id: bounceH; target: pill; property: "height" }
+    NumberAnimation { id: slideW; target: pill; property: "width"; duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic }
+    NumberAnimation { id: slideH; target: pill; property: "height"; duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic }
     radius: Math.min(height / 2, 30)
     color: root.fill
     clip: true
     border.width: root.searching && root.armed ? 2 : 1
     border.color: root.searching && root.armed ? "#ff453a" : root.edge
-    Behavior on springW { enabled: root.animate && !pill.listing; Spring {} }
-    Behavior on springH { enabled: root.animate && !pill.listing; Spring {} }
-    Behavior on glideW { enabled: root.animate; NumberAnimation { duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic } }
-    Behavior on glideH { enabled: root.animate; NumberAnimation { duration: root.searching ? 200 : 160; easing.type: Easing.OutCubic } }
+    // Clicks on blank space stay here instead of reaching what closes the panel.
+    MouseArea { anchors.fill: parent; enabled: root.searching || root.settingsOpen }
 
     // idle: a camera dot, so it reads as a notch
     Layer {
@@ -958,7 +1045,9 @@ Item {
         font.pixelSize: 16
         verticalAlignment: TextInput.AlignVCenter
         onTextChanged: root.query = text
-        onAccepted: root.run(root.results[root.picked])
+        // A held Enter repeats; only real presses count.
+        Keys.onReturnPressed: function(e) { if (!e.isAutoRepeat) root.run(root.results[root.picked]) }
+        Keys.onEnterPressed: function(e) { if (!e.isAutoRepeat) root.run(root.results[root.picked]) }
         Keys.onEscapePressed: if (root.level) root.back(); else root.searching = false
         // Backspace or Left in an empty box steps out; Right steps in.
         Keys.onPressed: function(e) {
@@ -967,13 +1056,13 @@ Item {
           else if (e.key === Qt.Key_Right && field.text === "" && row && row.folder) { root.run(row); e.accepted = true }
         }
         Keys.onUpPressed: root.picked = Math.max(0, root.picked - 1)
-        Keys.onDownPressed: root.picked = Math.min(root.results.length - 1, root.picked + 1)
+        Keys.onDownPressed: root.picked = Math.max(0, Math.min(root.results.length - 1, root.picked + 1))
         Keys.onTabPressed: root.picked = (root.picked + 1) % Math.max(1, root.results.length)
         PlainText { anchors.fill: parent; visible: field.text === ""; color: root.dim; font.pixelSize: 16; text: root.levelName ? "Search " + root.levelName : "Search, or do math" }
       }
       ListView {
         id: rows
-        x: 10; y: 56; width: parent.width - 20; height: parent.height - 62
+        x: 10; y: 56; width: parent.width - 20; height: Math.min(9, root.listed.length) * 40
         clip: true
         model: root.listed
         currentIndex: root.picked
@@ -1040,14 +1129,14 @@ Item {
             // A row appearing under a resting pointer must not take the highlight.
             onPositionChanged: function(m) {
               var p = mapToItem(root, m.x, m.y)
-              if (root.pointerAt && (Math.abs(p.x - root.pointerAt.x) > 2 || Math.abs(p.y - root.pointerAt.y) > 2)) root.picked = line.index
-              root.pointerAt = p
+              if (!root.pointerAt) root.pointerAt = p
+              else if (Math.abs(p.x - root.pointerAt.x) > 2 || Math.abs(p.y - root.pointerAt.y) > 2) { root.picked = line.index; root.pointerAt = p }
             }
             onClicked: root.run(line.modelData)
           }
         }
       }
-      PlainText { x: 24; y: 54; visible: root.listed.length === 0; color: root.dim; text: files.pending ? "Searching files…" : "Nothing found" }
+      PlainText { x: 24; y: 68; visible: root.listed.length === 0; color: root.dim; text: files.pending ? "Searching files…" : "Nothing found" }
     }
 
     Layer {
@@ -1337,7 +1426,7 @@ Item {
         text: Qt.formatTime(time.date, "h:mm AP")
       }
       PlainText { x: 22; y: 50; color: root.dim; text: Qt.formatDate(time.date, "dddd, MMMM d") }
-      PlainText { anchors.right: parent.right; anchors.rightMargin: 22; y: 22; color: root.dim; text: "󰁹 " + root.charge + "%" }
+      PlainText { anchors.right: parent.right; anchors.rightMargin: 22; y: 22; color: root.dim; visible: root.hasBattery; text: "󰁹 " + root.charge + "%" }
       Row {
         x: 16; y: 74
         spacing: 8

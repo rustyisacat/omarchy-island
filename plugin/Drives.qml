@@ -22,7 +22,7 @@ Item {
 
   Process {
     id: list
-    command: ["lsblk", "-J", "-b", "-o", "PATH,TYPE,RM,HOTPLUG,TRAN,LABEL,MODEL,FSTYPE,MOUNTPOINT,SIZE,FSAVAIL"]
+    command: ["lsblk", "-J", "-b", "-o", "NAME,PATH,TYPE,RM,HOTPLUG,TRAN,LABEL,MODEL,FSTYPE,MOUNTPOINT,SIZE,FSAVAIL"]
     stdout: StdioCollector { onStreamFinished: root.read(this.text) }
   }
 
@@ -31,7 +31,9 @@ Item {
     function walk(node, parent) {
       var removable = node.hotplug || node.rm || node.tran === "usb" || (parent && parent.removable)
       var here = { removable: removable, disk: parent ? parent.disk : node.path, model: node.model || (parent ? parent.model : "") }
-      if (removable && node.fstype && node.type !== "loop" && node.fstype !== "swap")
+      // An unlocked encrypted container is shown by what is inside it.
+      var opened = node.fstype === "crypto_LUKS" && node.children && node.children.length
+      if (removable && node.fstype && node.type !== "loop" && node.fstype !== "swap" && !opened)
         found.push({ path: String(node.path), disk: String(here.disk), name: String(node.label || here.model || "Drive").trim(),
                      size: Number(node.size) || 0, free: node.fsavail === null ? -1 : Number(node.fsavail),
                      mount: String(node.mountpoint || "") })
@@ -52,9 +54,9 @@ Item {
   function eject(drive) {
     if (ejector.running) return
     ejector.drive = drive
-    // Unmounts every partition of the disk, then cuts its power.
+    // Unmounts every partition of the disk, locks encrypted ones, then cuts its power.
     ejector.command = ["sh", "-c",
-      'for p in $(lsblk -nlo PATH "$1"); do if findmnt -nS "$p" >/dev/null; then udisksctl unmount -b "$p" || exit 1; fi; done; udisksctl power-off -b "$1"',
+      'for p in $(lsblk -nlo PATH "$1"); do if findmnt -nS "$p" >/dev/null; then udisksctl unmount -b "$p" || exit 1; fi; done; for p in $(lsblk -nlo PATH,FSTYPE "$1" | grep crypto_LUKS | cut -d" " -f1); do udisksctl lock -b "$p" 2>/dev/null; done; udisksctl power-off -b "$1"',
       "sh", drive.disk]
     ejector.running = true
   }

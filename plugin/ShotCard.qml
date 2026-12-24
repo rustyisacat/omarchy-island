@@ -37,7 +37,7 @@ Item {
     Drag.supportedActions: Qt.CopyAction
     Drag.mimeData: ({ "text/uri-list": root.url + "\r\n" })
     Drag.onDragStarted: root.dragging = true
-    Drag.onDragFinished: { root.dragging = false; root.finished() }
+    Drag.onDragFinished: function(action) { root.dragging = false; if (action !== Qt.IgnoreAction) root.finished() }
     Item { id: ghost }
     MouseArea { id: grab; anchors.fill: parent; drag.target: ghost; onClicked: { Quickshell.execDetached(["xdg-open", root.path]); root.finished() } }
   }

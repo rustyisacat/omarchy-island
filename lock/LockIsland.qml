@@ -17,7 +17,8 @@ Rectangle {
     for (var j = 0; j < list.length; j++) if (list[j].trackTitle) return list[j]
     return null
   }
-  readonly property bool hasMedia: !!player && !!player.trackTitle
+  property bool mediaOff: false
+  readonly property bool hasMedia: !mediaOff && !!player && !!player.trackTitle
   property double now: Date.now()
   property double timerEnd: 0
   readonly property bool hasTimer: timerEnd > now
@@ -34,7 +35,13 @@ Rectangle {
     path: Quickshell.env("HOME") + "/.local/state/island-settings.json"
     blockLoading: true
     printErrors: false
-    onLoaded: { try { root.look = String(JSON.parse(text()).theme || "black") } catch (e) {} }
+    onLoaded: {
+      try {
+        var d = JSON.parse(text())
+        root.look = String(d.theme || "black")
+        root.mediaOff = Array.isArray(d.disable) && d.disable.indexOf("media") >= 0
+      } catch (e) {}
+    }
   }
   Behavior on width { SpringAnimation { spring: 4.2; damping: 0.32 } }
   Behavior on height { SpringAnimation { spring: 4.2; damping: 0.32 } }
@@ -72,7 +79,7 @@ Rectangle {
     visible: !root.hasMedia
     anchors.centerIn: parent
     color: root.hasTimer ? "#ff9f0a" : "#ffffff"
-    text: root.hasTimer ? "󰔛  " + root.remaining() : "󰁹 " + Math.round(UPower.displayDevice.percentage * 100) + "%"
+    text: root.hasTimer ? "󰔛  " + root.remaining() : UPower.displayDevice.isPresent ? "󰁹 " + Math.round(UPower.displayDevice.percentage * 100) + "%" : "󰌾"
   }
 
   Item {

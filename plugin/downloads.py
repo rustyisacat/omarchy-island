@@ -54,8 +54,10 @@ def steam():
             except (OSError, ValueError):
                 continue
             # 0x100000 is "downloading"; a stale file means Steam has stopped.
-            if flags & 0x100000 and 0 < total and got < total and age < 120:
-                yield f.name, v.get("name", "Steam"), got, total
+            busy = bool(flags & 0x100000) and 0 < total and got < total and age < 120
+            # A paused download also stops being busy, so finishing is its own test.
+            installed = not flags & 0x100000 and (flags == 4 or 0 < total <= got)
+            yield f.name, v.get("name", "Steam"), got, total, busy, installed
 
 
 last, sizes, seen = None, {}, {}
@@ -73,13 +75,17 @@ while True:
             name = final_name(part)
             sizes.pop(part)
             # A cancelled download leaves no finished file behind.
-            if name and (DOWNLOADS / name).is_file() and (DOWNLOADS / name).stat().st_size > 0:
-                done.append(name)
-    games = {key: (name, got, total) for key, name, got, total in steam()}
-    for name, got, total in games.values():
-        active.append({"name": name, "bytes": got, "speed": 0, "progress": got / total})
-    done += [seen[key] for key in seen if key not in games]
-    seen = {key: value[0] for key, value in games.items()}
+            try:
+                if name and (DOWNLOADS / name).is_file() and (DOWNLOADS / name).stat().st_size > 0:
+                    done.append(name)
+            except OSError:
+                pass
+    for key, name, got, total, busy, installed in steam():
+        if busy:
+            active.append({"name": name, "bytes": got, "speed": 0, "progress": got / total})
+            seen[key] = name
+        elif installed and key in seen:
+            done.append(seen.pop(key))
     line = json.dumps({"active": active, "done": done})
     if line != last or done:
         print(line, flush=True)

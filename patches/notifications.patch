@@ -1,10 +1,19 @@
---- a/Service.qml
-+++ b/Service.qml
-@@ -678,6 +678,11 @@
+--- a/Service.qml	2026-12-23 21:55:59.320813303 -0500
++++ b/Service.qml	2026-12-23 21:55:59.323167734 -0500
+@@ -205,6 +205,7 @@
+ 
+   function releaseLive(key) {
+     if (!liveKeys[key]) return
++    if (liveKeys[key].island) Util.execArgv(["omarchy-shell", "-q", "island", "dismiss", String(key)])
+     delete liveKeys[key]
+     held = held.filter(function(heldKey) { return heldKey !== key })
+   }
+@@ -678,6 +679,12 @@
  
      storePut(row)
  
 +    if (islandTakes(row, notification)) {
++      if (liveKeys[key]) { liveKeys[key].row = row; liveKeys[key].island = true }
 +      sendToIsland(row)
 +      return
 +    }
@@ -12,7 +21,7 @@
      // Only a new card waits while the deck is held; an update changes a card in place.
      if (service.holding() && service.rowIndexFor(key) < 0) {
        var pending = liveKeys[key]
-@@ -692,6 +697,58 @@
+@@ -692,6 +699,65 @@
      service.showRow(row)
    }
  
@@ -47,10 +56,13 @@
 +    if (image.charAt(0) === "/") image = "file://" + image
 +    if (image.indexOf("file://") !== 0 && image.indexOf("image://") !== 0) image = ""
 +    var shot = screenshotOf(row)
-+    islandSender.createObject(service, { row: row, command: ["omarchy-shell", "island", "notify", JSON.stringify({
++    // The text goes through the environment into a private file: command
++    // lines can be read by other users of the machine.
++    islandSender.createObject(service, { row: row, environment: ({ ISLAND_NOTE: JSON.stringify({
 +      key: row.key, app: row.app, title: row.summary, body: row.body,
 +      glyph: row.glyph || "", image: image, ms: row.duration,
-+      shot: shot ? shot.path : "", edit: shot ? shot.edit : [] })] })
++      shot: shot ? shot.path : "", edit: shot ? shot.edit : [] }) }), command: ["sh", "-c",
++      'f=$(mktemp "$XDG_RUNTIME_DIR/island-note.XXXXXX") || exit 1; printf %s "$ISLAND_NOTE" > "$f"; omarchy-shell island notifyFile "$f"; rm -f "$f"'] })
 +  }
 +
 +  Component {
@@ -61,7 +73,11 @@
 +      running: true
 +      stdout: StdioCollector {
 +        onStreamFinished: {
-+          if (this.text.trim() !== "ok") service.showRow(sender.row)
++          if (this.text.trim() !== "ok") {
++            var live = service.liveKeys[sender.row.key]
++            if (live) live.island = false
++            service.showRow(sender.row)
++          }
 +          sender.destroy()
 +        }
 +      }
@@ -71,7 +87,17 @@
    function watchNotification(notification, key) {
      var reservation = liveKeys[key]
      notification.closed.connect(function() {
-@@ -1559,6 +1616,17 @@
+@@ -1023,7 +1089,8 @@
+         try { ref.actions[i].invoke() } catch (e) { return false }
+         // Copied: the row goes with its card, before the sender answers.
+         var at = rowIndexFor(key)
+-        var row = at >= 0 ? toasts.get(at) : {}
++        // The island's notifications have no card here; use the stored row.
++        var row = at >= 0 ? toasts.get(at) : (liveKeys[key] && liveKeys[key].row) || {}
+         raiseFor = { pid: Number(row.senderPid || 0), source: String(row.source || ""), app: String(row.app || "") }
+         raiseUntil = Date.now() + 3000
+         return true
+@@ -1559,6 +1626,17 @@
  
      function ping(): string { return "ok" }
  

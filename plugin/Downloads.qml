@@ -8,8 +8,11 @@ Item {
   readonly property var current: active.length ? active[0] : null
   signal finished(string name)
 
+  Timer { id: again; interval: 5000; onTriggered: watcher.running = true }
   Process {
     id: watcher
+    // If the script dies, forget what it showed and start it again.
+    onExited: { root.active = []; again.restart() }
     running: true
     command: ["/usr/bin/python3", Qt.resolvedUrl("downloads.py").toString().replace("file://", "")]
     stdout: SplitParser {

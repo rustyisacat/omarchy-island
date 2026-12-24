@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "file:///usr/share/omarchy/shell/plugins/menu/MenuModel.js" as MenuModel
 
 // Every entry of the Omarchy menu, so search can reach what the menu could.
 // Running one is left to Omarchy: `omarchy-menu summon <id>`.
@@ -28,7 +29,9 @@ Item {
     for (var id in all) if (all[id] && all[id].alt) out[all[id].alt] = true
     return out
   }
-  function shown(id) { var e = all[id]; return !!e && !!e.label && !hidden[id] && !standIns[id] && !dimmed[id] }
+  function shown(id) { var e = all[id]; return !!e && !!e.label && !hidden[id] && !dimmed[id] }
+  // Something has to happen on Enter.
+  function useful(id) { var e = all[id]; return !!(e.action || e.target || e.provider) || id === "apps" || hasChildren(id) }
   function hasChildren(id) {
     for (var other in all) if (other.indexOf(id + ".") === 0 && shown(other)) return true
     return false
@@ -44,17 +47,18 @@ Item {
   function children(parent) {
     var depth = parent ? parent.split(".").length + 1 : 1
     return Object.keys(all).filter(function(id) {
-      return id.split(".").length === depth && (!parent || id.indexOf(parent + ".") === 0) && shown(id)
+      return id.split(".").length === depth && (!parent || id.indexOf(parent + ".") === 0) && shown(id) && !standIns[id] && useful(id)
     }).map(row)
   }
   function under(parent) {
-    return Object.keys(all).filter(function(id) { return id !== "apps" && (!parent || id.indexOf(parent + ".") === 0) && shown(id) }).map(row)
+    return Object.keys(all).filter(function(id) { return id !== "apps" && (!parent || id.indexOf(parent + ".") === 0) && shown(id) && useful(id) }).map(row)
   }
 
   // The same trimming Omarchy applies before reading its JSONC.
   function parse(raw) {
     try {
-      return JSON.parse(String(raw).replace(/^\s*\/\/[^\n]*(\n|$)/gm, "").replace(/,(\s*[}\]])/g, "$1"))
+      var v = JSON.parse(String(raw).replace(/^\s*\/\/[^\n]*(\n|$)/gm, "").replace(/,(\s*[}\]])/g, "$1"))
+      return v.items && !Array.isArray(v.items) ? v.items : v
     } catch (e) { return {} }
   }
   FileView {
@@ -68,37 +72,44 @@ Item {
     onLoaded: root.extra = root.parse(text())
   }
 
-  // Rows carry shell conditions (hidden, ticked, already installed); run them
-  // all at once.
+  // Rows carry shell conditions (hidden, ticked, already installed). Omarchy's
+  // own batch script shares the slow lookups between them. Answers are kept, so
+  // the list opens on the last ones while these run.
   function check() {
     if (guards.running) return
-    var script = ""
-    for (var id in all) {
-      var e = all[id]
-      if (!/^[A-Za-z0-9._-]+$/.test(id)) continue
-      if (e.when) script += "( " + e.when + " ) >/dev/null 2>&1 || echo h " + id + " &\n"
-      if (e.checked) script += "( " + e.checked + " ) >/dev/null 2>&1 && echo c " + id + " &\n"
-      if (e.disabled) script += "( " + e.disabled + " ) >/dev/null 2>&1 && echo d " + id + " &\n"
-    }
-    guards.command = ["bash", "-c", script + "wait"]
+    var safe = {}
+    for (var id in all) if (/^[A-Za-z0-9._-]+$/.test(id)) safe[id] = all[id]
+    var script = MenuModel.guardScript(safe)
+    if (!script) return
+    guards.command = ["bash", "-c", script]
     guards.running = true
   }
+  // Late enough not to compete with an opening animation.
+  function checkSoon(ms) { soon.interval = ms; soon.restart() }
+  Timer { id: soon; onTriggered: root.check() }
+  onAllChanged: checkSoon(2000)
+
   Process {
     id: guards
     stdout: StdioCollector {
       onStreamFinished: {
-        var out = { h: {}, c: {}, d: {} }
+        var hide = {}, tick = {}, dim = {}, answered = 0
         this.text.split("\n").forEach(function(line) {
-          var p = line.split(" ")
-          if (out[p[0]] && p[1]) out[p[0]][p[1]] = true
+          var p = line.split(":")
+          if (p.length !== 3) return
+          answered++
+          if (p[1] === "w" && p[2] === "0") hide[p[0]] = true
+          if (p[1] === "c" && p[2] === "1") tick[p[0]] = true
+          if (p[1] === "d" && p[2] === "1") dim[p[0]] = true
         })
+        if (!answered) return
         // Whatever sits under a hidden row is hidden with it.
         Object.keys(root.all).forEach(function(id) {
-          for (var h in out.h) if (id.indexOf(h + ".") === 0) out.h[id] = true
+          for (var h in hide) if (id.indexOf(h + ".") === 0) hide[id] = true
         })
-        root.hidden = out.h
-        root.checked = out.c
-        root.dimmed = out.d
+        root.hidden = hide
+        root.checked = tick
+        root.dimmed = dim
       }
     }
   }

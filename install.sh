@@ -38,9 +38,16 @@ redirect() {
   local name=$1 dir source=${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/$1
   dir=$(clone_of "$name")
   if [[ -n $dir ]]; then
-    grep -rqi island "$dir" --include='*.qml' && { echo "$name is already patched"; return 0; }
-    echo "skipped $name: you already have your own clone of it (see patches/$name.patch)"
-    return 1
+    if ! grep -rqE 'islandSender|LockIsland' "$dir" --include='*.qml'; then
+      echo "skipped $name: you already have your own clone of it (see patches/$name.patch)"
+      return 1
+    fi
+    # The patch backs out cleanly only if the clone carries this version of it.
+    patch -R --dry-run -s -f -d "$dir" -p1 < "$here/patches/$name.patch" >/dev/null 2>&1 && { echo "$name is already patched"; return 0; }
+    local saved=$HOME/.local/state/island-old-$name
+    rm -rf "$saved" && cp -r "$dir" "$saved" || return 1
+    echo "updating $name (your old copy is in $saved)"
+    omarchy plugin remove "$(basename "$dir")" --yes || return 1
   fi
   if ! patch --dry-run -s -d "$source" -p1 < "$here/patches/$name.patch" >/dev/null; then
     echo "skipped $name: your Omarchy version differs too much for the patch"
@@ -69,7 +76,8 @@ p = os.path.expanduser("~/.claude/settings.json")
 os.makedirs(os.path.dirname(p), exist_ok=True)
 d = {}
 if os.path.exists(p):
-    shutil.copy(p, p + ".before-island")
+    if not os.path.exists(p + ".before-island"):
+        shutil.copy(p, p + ".before-island")
     d = json.load(open(p))
 for event in ["UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SessionEnd"]:
     entries = d.setdefault("hooks", {}).setdefault(event, [])

@@ -7,6 +7,7 @@ Item {
   property var player: null
   property var players: ["spotify"]
   property bool enabled_: true
+  property bool shown: true
   property var lines: []
   property int index: -1
   property real fraction: 0
@@ -73,7 +74,7 @@ Item {
 
   Timer {
     interval: 80; repeat: true
-    running: root.available && !!root.player && root.player.isPlaying
+    running: root.shown && root.available && !!root.player && root.player.isPlaying
     onTriggered: {
       root.player.positionChanged()
       var at = root.player.position, i = -1

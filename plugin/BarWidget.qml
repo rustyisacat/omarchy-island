@@ -29,9 +29,9 @@ BarWidget {
     id: panel
     screen: root.hostWindow ? root.hostWindow.screen : null
     visible: (root.usable || island.searching && root.searchable) && root.hostWindow !== null
-    // While searching it covers the screen, so a click outside can close it.
-    anchors { top: true; left: true; right: true; bottom: island.searching || island.settingsOpen }
-    implicitHeight: 420
+    // Always the whole screen: resizing the window makes Hyprland animate it,
+    // which stretches the island. The mask decides what takes clicks.
+    anchors { top: true; left: true; right: true; bottom: true }
     exclusionMode: ExclusionMode.Ignore
     color: "transparent"
     WlrLayershell.layer: WlrLayer.Overlay
