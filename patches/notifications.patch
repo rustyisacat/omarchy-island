@@ -22,7 +22,7 @@
  
    function releaseLive(key) {
      if (!liveKeys[key]) return
-+    if (liveKeys[key].island) Util.execArgv(["omarchy-shell", "-q", "island", "dismiss", String(key)])
++    if (liveKeys[key].island) Util.execArgv(["timeout", "5", "omarchy-shell", "-q", "island", "dismiss", String(key)])
      delete liveKeys[key]
      held = held.filter(function(heldKey) { return heldKey !== key })
    }
@@ -48,7 +48,7 @@
      // Only a new card waits while the deck is held; an update changes a card in place.
      if (service.holding() && service.rowIndexFor(key) < 0) {
        var pending = liveKeys[key]
-@@ -692,6 +709,63 @@
+@@ -692,6 +709,90 @@
      service.showRow(row)
    }
  
@@ -73,21 +73,50 @@
 +    return rowIndexFor(row.key) < 0
 +  }
 +
++  // At most two helpers at a time and sixteen waiting. Past that, or when one
++  // takes too long, Omarchy's own card shows instead.
++  property var islandQueue: []
++  property int islandBusy: 0
 +  function sendToIsland(row) {
++    var at = islandQueue.findIndex(function(w) { return w.row.key === row.key })
++    var waiting = { row: row, live: !!liveKeys[row.key] }
++    if (at >= 0) islandQueue[at] = waiting
++    else if (islandQueue.length >= 16) return refuseIsland(row)
++    else islandQueue.push(waiting)
++    pumpIsland()
++  }
++  function refuseIsland(row) {
++    var live = liveKeys[row.key]
++    if (live) live.island = false
++    showRow(row)
++  }
++  function pumpIsland() {
++    while (islandBusy < 2 && islandQueue.length) {
++      var w = islandQueue.shift()
++      if (w.live && !liveKeys[w.row.key]) continue   // closed while it waited
++      islandBusy++
++      launchIsland(w.row)
++    }
++  }
++  function cut(text, most) { return String(text || "").slice(0, most) }
++
++  function launchIsland(row) {
 +    var image = String(row.image || "")
 +    if (image.charAt(0) === "/") image = "file://" + image
 +    if (image.indexOf("file://") !== 0 && image.indexOf("image://") !== 0) image = ""
++    if (image.length > 2000) image = ""
 +    var shot = screenshotOf(row)
 +    // The text goes through the environment into a private file: command
 +    // lines can be read by other users of the machine.
-+    islandSender.createObject(service, { row: row, environment: ({ ISLAND_NOTE: JSON.stringify({
-+      key: row.key, app: row.app, title: row.summary, body: row.body,
-+      glyph: row.glyph || "", image: image, ms: row.duration,
++    islandSender.createObject(service, { row: row, environment: ({ ISLAND_KEY: String(row.key), ISLAND_KIND: shot ? "shot" : "note", ISLAND_NOTE: JSON.stringify({
++      key: row.key, app: cut(row.app, 100), title: cut(row.summary, 300), body: cut(row.body, 4000),
++      glyph: cut(row.glyph, 16), image: image, ms: row.duration,
 +      urgent: row.urgency === 2, sticky: !!row.sticky,
-+      buttons: Delivery.deeds(row, senderActions(refs[row.key])).map(function(d) {
-+        return d.kind === "code" ? "Copy " + d.value : d.label }),
-+      shot: shot ? shot.path : "", edit: shot ? shot.edit : [] }) }), command: ["sh", "-c",
-+      'f=$(mktemp "$XDG_RUNTIME_DIR/island-note.XXXXXX") || exit 1; printf %s "$ISLAND_NOTE" > "$f"; omarchy-shell island notifyFile "$f"; rm -f "$f"'] })
++      buttons: Delivery.deeds(row, senderActions(refs[row.key])).slice(0, 6).map(function(d) {
++        return cut(d.kind === "code" ? "Copy " + d.value : d.label, 80) }),
++      shot: shot ? cut(shot.path, 2000) : "", edit: shot ? shot.edit.slice(0, 8).map(function(a) { return cut(a, 1000) }) : [] }) }),
++      command: ["timeout", "--kill-after=1", "5", "sh", "-c",
++      'umask 077; f=$(mktemp "$XDG_RUNTIME_DIR/island-note.XXXXXX") || exit 1; trap \'rm -f "$f"; exit 1\' TERM INT; printf %s "$ISLAND_NOTE" > "$f"; r=$(omarchy-shell island notifyFile "$f" "$ISLAND_KIND" "$ISLAND_KEY"); [ "$r" = ok ] || rm -f "$f"; echo "$r"'] })
 +  }
 +
 +  Component {
@@ -98,12 +127,10 @@
 +      running: true
 +      stdout: StdioCollector {
 +        onStreamFinished: {
-+          if (this.text.trim() !== "ok") {
-+            var live = service.liveKeys[sender.row.key]
-+            if (live) live.island = false
-+            service.showRow(sender.row)
-+          }
++          if (this.text.trim() !== "ok") service.refuseIsland(sender.row)
 +          sender.destroy()
++          service.islandBusy--
++          service.pumpIsland()
 +        }
 +      }
 +    }
@@ -112,7 +139,7 @@
    function watchNotification(notification, key) {
      var reservation = liveKeys[key]
      notification.closed.connect(function() {
-@@ -1023,7 +1097,8 @@
+@@ -1023,7 +1124,8 @@
          try { ref.actions[i].invoke() } catch (e) { return false }
          // Copied: the row goes with its card, before the sender answers.
          var at = rowIndexFor(key)
@@ -122,10 +149,18 @@
          raiseFor = { pid: Number(row.senderPid || 0), source: String(row.source || ""), app: String(row.app || "") }
          raiseUntil = Date.now() + 3000
          return true
-@@ -1559,6 +1634,33 @@
+@@ -1559,6 +1661,41 @@
  
      function ping(): string { return "ok" }
  
++    // the island could not use what it was sent
++    function islandRefused(key: string): string {
++      var live = service.liveKeys[key]
++      if (!live || !live.row) return "none"
++      service.refuseIsland(live.row)
++      return "ok"
++    }
++
 +    function islandClose(key: string, app: string): string {
 +      service.finishClose(key, "expired")
 +      return "ok"

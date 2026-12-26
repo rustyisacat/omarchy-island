@@ -16,12 +16,17 @@ function __island_preexec --on-event fish_preexec
     set -l first (string split -n ' ' -- $argv[1])[1]
     contains -- "$first" $__island_skip; and return
     # In the background, so the command doesn't wait for it.
-    omarchy-shell -q island termStart $fish_pid $__island_seq (string join ' ' -- (string split \n -- $argv[1])) &>/dev/null &
+    # The command line can hold passwords, so it goes through a private file
+    # (the runtime folder is yours alone), written by fish itself.
+    string join ' ' -- (string split \n -- $argv[1]) | string sub -l 60 >$XDG_RUNTIME_DIR/island-term.$fish_pid.$__island_seq
+    omarchy-shell -q island termStart $fish_pid $__island_seq &>/dev/null &
     disown 2>/dev/null
 end
 
 function __island_postexec --on-event fish_postexec
     set -l st $status
+    # take the file back if the island has not already
+    test -f $XDG_RUNTIME_DIR/island-term.$fish_pid.$__island_seq; and command rm -f $XDG_RUNTIME_DIR/island-term.$fish_pid.$__island_seq
     set -l first (string split -n ' ' -- $argv[1])[1]
     contains -- "$first" $__island_skip; and return
     set -l secs (math -s0 $CMD_DURATION / 1000)
@@ -30,11 +35,11 @@ function __island_postexec --on-event fish_postexec
     test $secs -lt 5; and set took "" # too quick to announce
     set -l watching 0
     test (__island_window) = "$__island_win"; and set watching 1
-    omarchy-shell -q island termEnd $fish_pid $__island_seq (string join ' ' -- (string split \n -- $argv[1])) $st "$took" $watching &>/dev/null &
+    omarchy-shell -q island termEnd $fish_pid $__island_seq $st "$took" $watching &>/dev/null &
     disown 2>/dev/null
 end
 
 # Closing the shell mid-command leaves nothing behind.
 function __island_exit --on-event fish_exit
-    omarchy-shell -q island termEnd $fish_pid (math $__island_seq + 1) "" 0 "" 0 &>/dev/null
+    omarchy-shell -q island termEnd $fish_pid (math $__island_seq + 1) 0 "" 0 &>/dev/null
 end

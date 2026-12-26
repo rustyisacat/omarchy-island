@@ -17,7 +17,7 @@ Item {
   function pick() { if (!picker.running) picker.running = true }
   function close() { shown = false; result = "" }
   // --sensitive keeps it out of clipboard history, as Omarchy's own scanner does.
-  function copy() { Quickshell.execDetached(["wl-copy", "--sensitive", "--", result]); close() }
+  function copy() { Quickshell.execDetached({ command: ["sh", "-c", 'printf %s "$ISLAND_TEXT" | wl-copy --sensitive'], environment: ({ ISLAND_TEXT: result }) }); close() }
   function open() { var url = result.trim(); if (link) Qt.openUrlExternally(/^https?:/i.test(url) ? url : "https://" + url); close() }
 
   Process {

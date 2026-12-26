@@ -721,7 +721,7 @@ Item {
     Islands.list.forEach(function(i) { if (i !== except) i.notes = i.notes.filter(function(n) { return n.key !== key }) })
   }
 
-  FileView { id: incoming; blockLoading: true; printErrors: false }
+  Inbox { id: inbox }
 
   ShellIpc {
     target: "island"
@@ -731,20 +731,26 @@ Item {
       root.job = { title: title.slice(0, 60), progress: progress === "" || isNaN(p) ? -1 : Math.max(0, Math.min(1, p / 100)) }
       return "ok"
     }
-    function termStart(pid: string, seq: string, title: string): string {
-      Islands.list.forEach(function(i) {
-        if (Number(seq) <= (i.termEnded[pid] || 0)) return
-        var next = Object.assign({}, i.terms)
-        i.now = Date.now()
-        next[pid] = { title: title.slice(0, 60), at: i.now }
-        i.terms = next
-      })
-      return "ok"
+    // The command line itself comes in a private file, never as an argument.
+    function termStart(pid: string, seq: string): string {
+      if (!/^\d{1,12}$/.test(pid) || !/^\d{1,12}$/.test(seq)) return "no"
+      var at = Date.now()
+      return inbox.read(Quickshell.env("XDG_RUNTIME_DIR") + "/island-term." + pid + "." + seq, function(text) {
+        if (text === null) return
+        Islands.list.forEach(function(i) {
+          if (Number(seq) <= (i.termEnded[pid] || 0)) return
+          var next = Object.assign({}, i.terms)
+          i.now = Date.now()
+          next[pid] = { title: text.trim().slice(0, 60), at: at }
+          i.terms = next
+        })
+      }) ? "ok" : "no"
     }
     // status is the exit code; watching is "1" when that terminal has focus.
-    function termEnd(pid: string, seq: string, title: string, status: string, took: string, watching: string): string {
+    function termEnd(pid: string, seq: string, status: string, took: string, watching: string): string {
       var shown = false
       Islands.list.forEach(function(i) {
+        var title = i.terms[pid] ? i.terms[pid].title : "Command"
         i.termEnded[pid] = Number(seq)
         i.dropTerm(pid)
         if (took === "" || !i.widget || !i.widget.usable || !i.on("terminal")) return
@@ -822,15 +828,21 @@ Item {
       } catch (e) { return "bad" }
       return "ok"
     }
-    function notifyFile(path: string): string {
-      if (path.indexOf(Quickshell.env("XDG_RUNTIME_DIR") + "/island-note.") !== 0) return "no"
-      incoming.path = path
-      incoming.reload()
-      incoming.waitForJob()
-      return notify(incoming.text())
+    // The sender's file is read after answering. If it turns out to be unusable,
+    // the sender is told to show its own popup after all.
+    function notifyFile(path: string, kind: string, key: string): string {
+      var prefix = Quickshell.env("XDG_RUNTIME_DIR") + "/island-note."
+      if (path.indexOf(prefix) !== 0 || !/^[A-Za-z0-9]{1,32}$/.test(path.slice(prefix.length))) return "no"
+      var t = root.here()
+      if (!t.widget || !t.widget.usable || !root.on(kind === "shot" ? "screenshots" : "notifications")) return "no"
+      return inbox.read(path, function(text) {
+        if (text === null || notify(text) !== "ok")
+          Quickshell.execDetached(["timeout", "5", "omarchy-shell", "-q", "notifications", "islandRefused", key])
+      }) ? "ok" : "no"
     }
     // "ok" means the island took it; anything else and the sender shows its own popup.
     function notify(payload: string): string {
+      if (payload.length > 65536) return "no"
       var t = root.here()
       if (!t.widget || !t.widget.usable) return "no"
       try {

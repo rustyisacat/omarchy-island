@@ -30,8 +30,10 @@ else
   omarchy plugin validate "$stage"
   if [[ -e $target || -L $target ]]; then
     # Unless it is exactly what was installed last time, keep a copy of it.
-    if ! { [[ $(recorded island) == "$target" ]] && unchanged island "$target"; } && ! diff -rq "$stage" "$target" >/dev/null 2>&1; then
-      echo "your current $id differs from what was installed; copy kept in $(backup "$target")"
+    if ! { [[ $(recorded island) == "$target" ]] && unchanged island "$target"; } &&
+       ! { [[ ! -L $target ]] && [[ $(fingerprint "$stage") == "$(fingerprint "$target")" ]]; }; then
+      saved=$(backup "$target") || { echo "could not back up $target, so nothing was changed" >&2; exit 1; }
+      echo "your current $id differs from what was installed; copy kept in $saved"
     fi
     swap "$stage" "$target"
   else

@@ -7,7 +7,8 @@ id=rustyisacat.island
 
 # Only what the installer recorded, and only if you have not changed it since.
 for name in notifications osd lock; do
-  dir=$(recorded "$name") || dir=$(clone_of "$name")
+  # With a record, only the folder it names; without one, a candidate to check.
+  if [[ -f $record/$name ]]; then dir=$(recorded "$name") || continue; else dir=$(clone_of "$name"); fi
   [[ -n $dir ]] || continue
   if [[ -f $record/$name ]]; then
     unchanged "$name" "$dir" || { echo "left $dir: you have edited it"; continue; }
@@ -45,7 +46,8 @@ fi
 if [[ -d $plugins/$id ]]; then
   # "plugin remove" deletes a git checkout outright, so keep any edits first.
   if [[ -d $plugins/$id/.git && -n $(git -C "$plugins/$id" status --porcelain) ]]; then
-    echo "you have changes in $id; copy kept in $(backup "$plugins/$id")"
+    saved=$(backup "$plugins/$id") || { echo "could not back up $id, so it was not removed" >&2; exit 1; }
+    echo "you have changes in $id; copy kept in $saved"
   fi
   omarchy plugin remove "$id" --yes
 fi
